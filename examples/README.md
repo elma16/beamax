@@ -1,25 +1,19 @@
 # Examples
 
-Compare k-Wave, MSGB and Hybrid in the [forward notebook](forward/2d_forward_comparison.ipynb).
-Run [time reversal and adjoint](reconstruction/2d_time_reversal_and_adjoint.ipynb)
-on a single box-scanner acquisition, or run either operation separately.
-Each notebook prints first-call and repeat runtimes.
+Start with the [ring quickstart](quickstart/2d_ring_quickstart.ipynb): simulate
+photoacoustic data on a ring of detectors and reconstruct it by time reversal
+and the adjoint. Each example is split into cells, so you can change the
+phantom, the detectors or the beam budget and rerun from that cell.
 
 ## Gallery
 
-### Wave packets
+### Quickstart
 
-- [`2d_packet_selection.py`](wave-packets/2d_packet_selection.py) — Recover a 2D pressure field from its strongest wave-packet coefficients. [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/wave-packets/2d_packet_selection.ipynb)
-
-### Forward propagation
-
-- [`2d_forward_comparison.py`](forward/2d_forward_comparison.py) — Compare k-Wave, MSGB and Hybrid records for the thesis mixed two-packet source. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/forward/2d_forward_comparison.ipynb)
+- [`2d_ring_quickstart.py`](quickstart/2d_ring_quickstart.py) — Simulate ring photoacoustic data with MSGB and reconstruct it by time reversal and the adjoint. [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb)
 
 ### Reconstruction
 
-- [`2d_adjoint.py`](reconstruction/2d_adjoint.py) — Reproduce the adjoint panels for the first face of the thesis box scanner. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_adjoint.ipynb)
-- [`2d_time_reversal.py`](reconstruction/2d_time_reversal.py) — Reproduce the time-reversal panels for the first face of the thesis box scanner. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_time_reversal.ipynb)
-- [`2d_time_reversal_and_adjoint.py`](reconstruction/2d_time_reversal_and_adjoint.py) — Compare time reversal and adjoint on the first face of the thesis box scanner. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_time_reversal_and_adjoint.ipynb)
+- [`2d_limited_view.py`](reconstruction/2d_limited_view.py) — Compare k-Wave, MSGB and Hybrid reconstructions of a square from one face or a semicircle. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb)
 
 ### Rays and autodiff
 
@@ -29,10 +23,6 @@ Each notebook prints first-call and repeat runtimes.
 ### Single Gaussian beam diagnostics
 
 - [`single_gaussian_beam_absorption.py`](single-gaussian-beam/single_gaussian_beam_absorption.py) — Compare lossless and absorbing Gaussian beams with k-Wave. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/single-gaussian-beam/single_gaussian_beam_absorption.ipynb)
-
-### Diagnostics
-
-- [`memory_planning.py`](diagnostics/memory_planning.py) — Compare static MSGB memory plans against a device budget.
 
 ## Smoke testing
 

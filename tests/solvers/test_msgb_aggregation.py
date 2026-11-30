@@ -44,71 +44,67 @@ def _solver(sum_method, *, batch_size=64, experimental_config=None):
     )
 
 
-@pytest.fixture(scope="module")
-def domain_2d_periodic():
-    def c(x):
-        return 1500.0 + 0.0 * x[..., 0]
+class TestForwardAggregationConsistency:
+    """All forward `sum_method` variants must agree on small 1D and 2D problems.
 
-    return geometry.Domain(
-        N=(64, 64),
-        dx=(1e-4, 1e-4),
-        c=c,
-        cfl=0.354,
-        periodic=(True, True),
+    Summation does not depend on how the beams are integrated, so the
+    closed-form homogeneous integrator keeps compilation short.
+    """
+
+    @pytest.mark.parametrize(
+        ("ndim", "periodic", "use_complex", "methods"),
+        [
+            pytest.param(
+                1,
+                True,
+                False,
+                ("all_real", "scan_real", "pallas_real"),
+                id="1d-periodic-real",
+            ),
+            pytest.param(
+                1, False, True, ("all_complex", "scan_complex"), id="1d-open-complex"
+            ),
+            pytest.param(
+                2, True, False, ("all_real", "scan_real"), id="2d-periodic-real"
+            ),
+        ],
     )
-
-
-@pytest.fixture(scope="module")
-def dyadic_2d():
-    return DyadicDecomposition(
-        num_levels=2,
-        N=(64, 64),
-        num_boxes_levels=(4, 8),
-        box_aspect_ratio=(1, 1),
-    )
-
-
-@pytest.fixture(scope="module")
-def wpt_2d(dyadic_2d):
-    return MSWPT(dyadic_2d, redundancy=2, windowing="rectangular")
-
-
-class TestForwardAggregationConsistency2D:
-    """All forward `sum_method` variants must agree on a small 2D problem."""
-
-    @pytest.mark.parametrize("use_complex", [False, True])
-    def test_2d_all_methods_match(
-        self, domain_2d_periodic, dyadic_2d, wpt_2d, use_complex
-    ):
-        sensors = geometry.Sensor(
-            binary_mask=jnp.ones(domain_2d_periodic.N), domain=domain_2d_periodic
+    def test_all_methods_match(self, ndim, periodic, use_complex, methods):
+        n = (128,) if ndim == 1 else (64, 64)
+        domain = geometry.Domain(
+            N=n, dx=(1e-4,) * ndim, c=1500.0, periodic=(periodic,) * ndim
         )
-        p0 = _make_test_signal_2d(dyadic_2d, wpt_2d)
+        dyadic = DyadicDecomposition(
+            num_levels=2, N=n, num_boxes_levels=(4, 8), box_aspect_ratio=(1,) * ndim
+        )
+        wpt = MSWPT(dyadic, redundancy=2, windowing="rectangular")
+        signal = (
+            dict(box_indices=(9, 6), k_values=(jnp.array([10]), jnp.array([8])))
+            if ndim == 1
+            else {}
+        )
+        p0 = _make_test_signal_2d(dyadic, wpt, **signal)
         if not use_complex:
             p0 = p0.real
+        sensors = geometry.Sensor(binary_mask=jnp.ones(n), domain=domain)
         ts = jnp.array([0.0])
 
-        methods = (
-            ["all_complex", "scan_complex"]
-            if use_complex
-            else ["all_real", "scan_real"]
-        )
-
         results = []
-        for m in methods:
-            out = _solver(m, batch_size=32).forward(
-                p0,
-                domain_2d_periodic,
-                sensors,
-                ts,
-                wpt_2d,
+        for method in methods:
+            solver = MSGBSolver(
+                thr=100,
+                thr_strat="top_n",
+                batch_size=26,
+                input_type="spatial",
+                ode_solver=gb_solvers.solve_hom_diag,
+                sum_method=method,
             )
-            results.append(np.asarray(out))
+            results.append(np.asarray(solver.forward(p0, domain, sensors, ts, wpt)))
 
-        for i, m in enumerate(methods[1:], 1):
-            diff = np.max(np.abs(results[0] - results[i]))
+        for method, result in zip(methods[1:], results[1:]):
+            diff = np.max(np.abs(results[0] - result))
             assert diff < 1e-12, (
-                f"forward 2D: method {m!r} differs from {methods[0]!r} "
+                f"forward {ndim}D: method {method!r} differs from {methods[0]!r} "
                 f"by max abs diff {diff:.3e}"
             )
 

@@ -37,23 +37,16 @@ pip install "beamax[kwave]"
 
 Use `KWaveSolver(backend="cpp")` for native k-Wave on the CPU (the default),
 `backend="python"` for the Python solver, or `backend="mac"` for Metal on
-Apple silicon with macOS 15 or newer. The backend applies to forward
-simulation, time reversal, and the adjoint. The first Metal solve downloads
-and verifies the executable, which later runs reuse.
-MSGB uses JAX separately. The experimental `jax-mps` plugin accelerated
-single-precision homogeneous forward propagation on an M4. Use CPU for the
-MSGB reconstruction examples. [Apple silicon setup and benchmark](docs/guides/kwave-metal.md)
+Apple silicon with macOS 15 or newer. 
 
 ## Examples
 
-- [Decompose an initial pressure field](examples/wave-packets/2d_packet_selection.py) and see
-  how much accuracy you retain with 16 or 64 wave-packet coefficients. This
-  uses the base installation.
-- Compare k-Wave, MSGB and Hybrid on the same periodic two-packet source in the
-  [forward notebook](examples/forward/2d_forward_comparison.ipynb).
-- Reconstruct one face of the homogeneous box scanner with k-Wave and MSGB in
-  the [time reversal and adjoint notebook](examples/reconstruction/2d_time_reversal_and_adjoint.ipynb).
-  Both notebooks print first-call and repeat runtimes.
+- [Quickstart](examples/quickstart/2d_ring_quickstart.ipynb): simulate the
+  pressure of two wave packets on a ring of detectors and reconstruct them by
+  time reversal and the adjoint.
+- [Limited view](examples/reconstruction/2d_limited_view.ipynb): reconstruct a
+  square from a planar sensor on one face or a semicircle, and compare k-Wave,
+  MSGB and the Hybrid solver.
 
 See the [example gallery](docs/examples/index.md) for setup, Colab notebooks
 and examples of ray bending, autodiff and absorption.
@@ -69,4 +62,4 @@ Related acoustic simulation projects include [k-Wave](https://github.com/ucl-bug
 
 ## Citation and license
 
-If you use beamax, please cite this repository. For MSWPT/MSGB, also cite Qian and Ying (2010). For Gaussian beam matching at the detector boundary in time reversal, cite Berra, de Hoop, and Romero (2022). beamax is released under the [MIT license](LICENSE).
+If you use beamax, please cite this repository, along with Qian and Ying (2010) and Berra, de Hoop, and Romero (2022). beamax is released under the [MIT license](LICENSE).

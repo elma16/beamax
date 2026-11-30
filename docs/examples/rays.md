@@ -8,6 +8,8 @@ their common launch direction. Requires `beamax[viz-mpl]`.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_ray_bending.ipynb)
 
+![Sixty rays bending through a smooth sound-speed lens](../assets/examples/2d_ray_bending.png)
+
 ```python
 --8<-- "examples/rays/2d_ray_bending.py"
 ```
@@ -20,6 +22,8 @@ then inspect the change in `c(x)` that produced the focusing. Requires
 `beamax[viz-mpl,autodiff]`.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_rays_autodiff.ipynb)
+
+![Rays through the initial and the optimised sound-speed fields, converging on the focus](../assets/examples/2d_rays_autodiff.png)
 
 ```python
 --8<-- "examples/rays/2d_rays_autodiff.py"

@@ -24,6 +24,9 @@ repos:
     hooks:
       - id: nbstripout
         stages: [pre-commit]
+        # Example notebooks are committed with their outputs; see
+        # tools/finalize_examples.py.
+        exclude: ^examples/
 
   - repo: local
     hooks:
@@ -46,7 +49,7 @@ repos:
         stages: [pre-commit]
       - id: pytest-full
         name: pytest (full)
-        entry: .venv/bin/python -m pytest -q
+        entry: .venv/bin/python -m pytest -q -n auto
         language: system
         pass_filenames: false
         always_run: true

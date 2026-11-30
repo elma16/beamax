@@ -77,12 +77,10 @@ nav:
       - Apple silicon with k-Wave and JAX: guides/kwave-metal.md
   - Examples:
       - examples/index.md
-      - Wave packets: examples/wave-packets.md
-      - Forward propagation: examples/forward.md
-      - Reconstruction: examples/reconstruction.md
+      - Quickstart: examples/quickstart.md
+      - Limited view: examples/reconstruction.md
       - Rays and autodiff: examples/rays.md
       - Single Gaussian beam: examples/single-gaussian-beam.md
-      - Diagnostics: examples/diagnostics.md
   - Basic API:
       - decomposition: api/decomposition.md
       - coefficients: api/coefficients.md

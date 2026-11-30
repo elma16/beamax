@@ -1,55 +1,82 @@
-# Reconstruction
+# Limited view: a planar sensor or a semicircle
 
-## One-face time reversal and adjoint
+A detector records an edge only if it lies on the edge's normal. A planar
+sensor along one face of the image therefore misses edges that run towards it,
+and no reconstruction can recover them. This example images a uniform 6.4 mm
+square from one face and compares three solvers on the same measurement:
+k-Wave, multiscale Gaussian beams (MSGB), and the Hybrid solver, which hands
+low frequencies to k-Wave and the rest to MSGB.
 
-Run the Chapter 5 homogeneous box scanner with its first detector face. k-Wave
-records the mixed two-packet source on 128 boundary nodes of the open 128 × 128
-grid with a 20-cell external absorbing layer. Both operations use that acquisition.
-MSGB uses the thesis 256 × 128 detector-data transform and closed-form
-homogeneous propagation. The notebook prints first-call and repeat runtimes for
-the acquisition and each of the four reconstructions. In the solver cell,
-`tr_ode_solver=solve_hom_TR` selects the analytic homogeneous back-propagator
-and `sum_method="scan_real"` selects standard JAX beam summation. The two
-adjoint calls use `pairing="surface_area"` for the physical surface measure.
-
-The five panels show the initial pressure, k-Wave and MSGB time reversal, and
-k-Wave and MSGB adjoints. Red triangles mark the detectors. The two profiles
-use column 87 (zero-based), the dashed line in the thesis. The shared colour
-and profile limits come from the four-face plate. Its display factor of
-2,296.52776, fitted to the four-face k-Wave adjoint, applies to both displayed
-adjoints. The arrays returned by the solvers keep their physical amplitudes.
-
-![One detector face with the original pressure, four reconstructions and separate TR and adjoint profiles](../assets/examples/2d_time_reversal_and_adjoint.png)
-
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_time_reversal_and_adjoint.ipynb)
+Choose the aperture in one cell. The default is a planar sensor of 128
+elements covering the left face. Uncomment the next line to place 128 elements
+on the left half of a 6 mm ring instead.
 
 ```python
---8<-- "examples/reconstruction/2d_time_reversal_and_adjoint.py"
+detectors = DetectorSurface.plane(
+    2, axis=0, value=0.0, spacing=(1e-4,), shape=(128,), front=1
+)
+# detectors = DetectorSurface.arc((6.4e-3, 6.4e-3), 6e-3, np.pi / 2, 3 * np.pi / 2, 128)
 ```
 
-## Time reversal
+k-Wave records the pressure, and every reconstruction starts from that record.
+The wave-packet transform treats the detector axis as periodic, so
+`prepare_open_data` tapers the outer elements and pads the record with silent
+channels; MSGB and Hybrid reconstruct from the padded record and chart. k-Wave
+injects the time-reversed data on grid nodes, so the semicircle's elements are
+moved to the nearest nodes, at most 0.061 mm.
 
-Run just the time-reversal pair to see how much of the initial pressure a single
-face recovers. The panels use the same image scale and profile as the combined figure.
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb)
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_time_reversal.ipynb)
+## Planar sensor on one face
 
-![One-face k-Wave and MSGB time reversal with the marked profile](../assets/examples/2d_time_reversal.png)
+![The square with the planar sensor on the left, the records, time reversals and adjoints of k-Wave, MSGB and Hybrid, a trace and a profile](../assets/examples/2d_limited_view.png)
+
+The example measures the jump each time reversal recovers across each edge of
+the square. A perfect edge scores 1, and an edge seen from one side only
+scores about 0.5, because half of its sound travels away from the detectors.
+
+| Edge | k-Wave | MSGB | Hybrid |
+| --- | --- | --- | --- |
+| left | 0.50 | 0.47 | 0.48 |
+| right | 0.43 | 0.44 | 0.46 |
+| bottom | 0.02 | 0.06 | 0.02 |
+| top | 0.02 | 0.04 | 0.02 |
+
+The planar sensor lies on the normals of the left and right edges only, so the
+top and bottom edges disappear. The profile along the dashed line crosses
+them and shows no jump.
+
+## Semicircle
+
+![The square with the semicircle on the left, and the same comparison](../assets/examples/2d_limited_view_semicircle.png)
+
+| Edge | k-Wave | MSGB | Hybrid |
+| --- | --- | --- | --- |
+| left | 0.52 | 0.46 | 0.51 |
+| right | 0.49 | 0.43 | 0.48 |
+| bottom | 0.44 | 0.29 | 0.41 |
+| top | 0.44 | 0.29 | 0.42 |
+
+The semicircle also faces the top and bottom edges and recovers most of their
+jump.
+
+## Accuracy against k-Wave
+
+Relative L2 differences from k-Wave:
+
+| | Planar: MSGB | Planar: Hybrid | Semicircle: MSGB | Semicircle: Hybrid |
+| --- | --- | --- | --- | --- |
+| Forward | 41% | 4.4% | 41% | 6.4% |
+| Time reversal | 39% | 7.5% | 46% | 9.7% |
+| Adjoint | 72% | 5.5% | 72% | 12% |
+
+A uniform square has most of its energy at low frequencies, where Gaussian
+beams are least accurate, so MSGB alone adds a smooth distortion. Hybrid
+removes most of it. The semicircle's Hybrid differences are larger partly
+because k-Wave records its off-grid elements by linear interpolation and
+injects at the nearest grid nodes, while MSGB uses the exact element
+positions. 
 
 ```python
---8<-- "examples/reconstruction/2d_time_reversal.py"
-```
-
-## Adjoint
-
-Apply the two surface adjoints to the same pressure record and compare their
-relative gains along the marked line. The panels use the combined figure’s adjoint
-display factor.
-
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_adjoint.ipynb)
-
-![One-face k-Wave and MSGB adjoints with the marked profile](../assets/examples/2d_adjoint.png)
-
-```python
---8<-- "examples/reconstruction/2d_adjoint.py"
+--8<-- "examples/reconstruction/2d_limited_view.py"
 ```

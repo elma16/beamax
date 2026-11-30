@@ -15,12 +15,10 @@ from example_metadata import ExampleInfo, colab_url, read_example_info
 PUBLIC_EXAMPLES_ROOT = Path("examples")
 
 GROUPS = [
-    ("wave-packets", "Wave packets"),
-    ("forward", "Forward propagation"),
+    ("quickstart", "Quickstart"),
     ("reconstruction", "Reconstruction"),
     ("rays", "Rays and autodiff"),
     ("single-gaussian-beam", "Single Gaussian beam diagnostics"),
-    ("diagnostics", "Diagnostics"),
 ]
 
 
@@ -87,10 +85,10 @@ python tools/run_examples.py --directory examples --include-optional --silent-fi
     )
     intro = """# Examples
 
-Compare k-Wave, MSGB and Hybrid in the [forward notebook](forward/2d_forward_comparison.ipynb).
-Run [time reversal and adjoint](reconstruction/2d_time_reversal_and_adjoint.ipynb)
-on a single box-scanner acquisition, or run either operation separately.
-Each notebook prints first-call and repeat runtimes.
+Start with the [ring quickstart](quickstart/2d_ring_quickstart.ipynb): simulate
+photoacoustic data on a ring of detectors and reconstruct it by time reversal
+and the adjoint. Each example is split into cells, so you can change the
+phantom, the detectors or the beam budget and rerun from that cell.
 
 ## Gallery
 """

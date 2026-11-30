@@ -10,6 +10,8 @@ Requires `beamax[kwave,viz-mpl]`.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/single-gaussian-beam/single_gaussian_beam_absorption.ipynb)
 
+![Absorbing k-Wave and MSGB fields in space and time, their difference, the maximum amplitude over time and the final snapshots](../assets/examples/single_gaussian_beam_absorption.png)
+
 ```python
 --8<-- "examples/single-gaussian-beam/single_gaussian_beam_absorption.py"
 ```

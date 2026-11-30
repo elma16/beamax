@@ -28,9 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `KWaveSolver(backend="mac")` runs k-Wave on Apple silicon with macOS 15
   or newer. The first Metal solve downloads, verifies, and caches the
   NeuroHarmonics executable. Existing `device="metal"` calls also select it.
-- The reconstruction examples show how to reuse a planar detector or a ring
-  for forward and inverse solves. The 2D and 3D MSWPT coefficient plots
-  accept `display_order="array"` to align their axes with NumPy array indices.
+- New examples cover a ring quickstart and limited-view reconstruction from a
+  planar sensor or a semicircle with k-Wave, MSGB and the Hybrid solver. The
+  2D and 3D MSWPT coefficient plots accept `display_order="array"` to align
+  their axes with NumPy array indices.
 
 ### Changed
 

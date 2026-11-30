@@ -74,16 +74,6 @@ requires_kwave_cpp_binary = pytest.mark.skipif(
 
 # Reuse immutable data fixtures and their warmed JIT cache across tests.
 @pytest.fixture(scope="module")
-def simple_domain_1d():
-    """1D domain with homogeneous speed of sound."""
-
-    def c(x):
-        return 1.0 + 0 * x[..., 0]
-
-    return geometry.Domain(N=(128,), dx=(1e-4,), c=c, periodic=(True,))
-
-
-@pytest.fixture(scope="module")
 def simple_domain_2d():
     """2D domain with homogeneous speed of sound."""
 
@@ -96,25 +86,11 @@ def simple_domain_2d():
 
 
 @pytest.fixture(scope="module")
-def dyadic_decomp_1d():
-    """1D dyadic decomposition."""
-    return DyadicDecomposition(
-        num_levels=2, N=(128,), num_boxes_levels=(4, 8), box_aspect_ratio=(1,)
-    )
-
-
-@pytest.fixture(scope="module")
 def dyadic_decomp_2d():
     """2D dyadic decomposition."""
     return DyadicDecomposition(
         num_levels=2, N=(128, 128), num_boxes_levels=(4, 8), box_aspect_ratio=(1, 1)
     )
-
-
-@pytest.fixture(scope="module")
-def wpt_1d(dyadic_decomp_1d):
-    """1D MSWPT."""
-    return MSWPT(dyadic_decomp_1d, redundancy=2, windowing="rectangular")
 
 
 @pytest.fixture(scope="module")
@@ -187,57 +163,7 @@ def test_msgb_solver_validates_configuration(override, message):
         MSGBSolver(**kwargs)
 
 
-class TestMSGBSolverAggregation:
-    """Test that different aggregation methods produce identical results."""
-
-    @pytest.mark.parametrize(
-        ("periodic", "use_complex"),
-        [(True, False), (False, False), (False, True)],
-    )
-    def test_aggregation_methods_consistency(
-        self, simple_domain_1d, dyadic_decomp_1d, wpt_1d, periodic, use_complex
-    ):
-        """Verify supported aggregation methods give identical results."""
-        domain = geometry.Domain(
-            N=simple_domain_1d.N,
-            dx=simple_domain_1d.dx,
-            c=simple_domain_1d.c,
-            periodic=(periodic,),
-        )
-
-        sensors = geometry.Sensor(binary_mask=jnp.ones(domain.N), domain=domain)
-
-        p0 = create_test_signal(dyadic_decomp_1d, wpt_1d)
-        if not use_complex:
-            p0 = p0.real
-
-        if use_complex:
-            methods = ["all_complex", "scan_complex"]
-        else:
-            methods = ["all_real", "scan_real", "pallas_real"]
-
-        results = []
-        ts = jnp.array([0.0])
-
-        for method in methods:
-            solver = MSGBSolver(
-                thr=100,
-                thr_strat="top_n",
-                batch_size=26,
-                input_type="spatial",
-                ode_solver=gb_solvers.solve_ODE_base,
-                tr_ode_solver=gb_solvers.solve_ODE_batch_t,
-                sum_method=method,
-            )
-            result = solver.forward(p0, domain, sensors, ts, wpt_1d)
-            results.append(result)
-
-        for i, method in enumerate(methods[1:], 1):
-            assert jnp.allclose(results[0], results[i], atol=1e-14), (
-                f"Method {methods[i]} differs from {methods[0]}:\n"
-                f"  Max diff: {jnp.max(jnp.abs(results[0] - results[i]))}\n"
-                f"  Rel L2: {jnp.linalg.norm(results[0] - results[i]) / jnp.linalg.norm(results[0])}"
-            )
+# Forward aggregation consistency lives in test_msgb_aggregation.py.
 
 
 class TestMSGBSolverFrameEquivalence:

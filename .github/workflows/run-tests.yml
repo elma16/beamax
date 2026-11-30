@@ -62,8 +62,19 @@ jobs:
           cd /tmp
           /tmp/beamax-wheel-smoke/bin/python -c "import beamax; assert beamax.__version__ == '0.4.0'"
 
+      # tests/conftest.py stores compiled XLA programs in .jax_cache. Restore the
+      # newest cache for this runner and Python version, and save a new one
+      # whenever the code or tests change.
+      - name: Restore the JAX compilation cache
+        uses: actions/cache@v4
+        with:
+          path: .jax_cache
+          key: jax-cache-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml', 'beamax/**/*.py', 'tests/**/*.py') }}
+          restore-keys: |
+            jax-cache-${{ runner.os }}-py${{ matrix.python-version }}-
+
       - name: Test with pytest
-        run: pytest --cov=beamax --cov-report=term-missing --cov-report=xml --cov-fail-under=90 -q
+        run: pytest -n auto --cov=beamax --cov-report=term-missing --cov-report=xml --cov-fail-under=90 -q
 
       - name: Test two-device sharding contract
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'

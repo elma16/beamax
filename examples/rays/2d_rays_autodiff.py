@@ -317,7 +317,7 @@ def main() -> None:
 
     print("Optimization complete.")
     print(f"Final focusing loss: {best_loss:.6f}")
-    print(f"Saved figures to {plot_dir.resolve()}")
+    print(f"Saved figures to {plot_dir}")
 
 
 if __name__ == "__main__":
