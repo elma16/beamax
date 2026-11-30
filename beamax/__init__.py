@@ -4,7 +4,7 @@ from importlib import import_module
 from types import ModuleType
 from typing import Any
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .geometry import Domain, Sensor
 from .decomposition import DyadicDecomposition
@@ -21,12 +21,13 @@ __all__ = [
     "utils",
     "plotter",
     "solvers",
+    "surfaces",
 ]
 
 
 def __getattr__(name: str) -> Any:
     """Load a public submodule on first access."""
-    if name in {"coefficients", "gb", "utils", "plotter", "solvers"}:
+    if name in {"coefficients", "gb", "utils", "plotter", "solvers", "surfaces"}:
         mod: ModuleType = import_module(f"{__name__}.{name}")
         globals()[name] = mod
         return mod

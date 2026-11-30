@@ -6,13 +6,15 @@ low-frequency component is supplied through a small adapter callable API.
 """
 
 import warnings
+from copy import copy
+from inspect import signature
 import math
 import numpy as np
 import jax.numpy as jnp
 import equinox as eqx
 from scipy.signal.windows import kaiser
 from scipy.ndimage import zoom
-from typing import Any, Literal, Optional, Tuple, Callable
+from typing import cast, Any, Literal, Optional, Tuple, Callable
 from dataclasses import dataclass
 
 from beamax.solvers.hybrid_solver_utils import split_frequency_components
@@ -32,6 +34,14 @@ _HYBRID_OPERATION_NAMES: tuple[HybridOperationName, ...] = (
 
 
 __all__ = ["HybridBackend", "HybridContext", "HybridSolver", "HybridSolverConfig"]
+
+
+def _for_spatial_input(solver):
+    if isinstance(solver, MSGBSolver) and solver.input_type == "fourier":
+        # The frequency splitter returns spatial fields for both solvers.
+        solver = copy(solver)
+        object.__setattr__(solver, "input_type", "spatial")
+    return solver
 
 
 @dataclass(frozen=True)
@@ -161,10 +171,17 @@ class HybridContext:
 
     domain: Domain
     component_domain: Domain
-    component_sensor_mask: jnp.ndarray
+    component_sensor_mask: jnp.ndarray | np.ndarray | None
     ts: jnp.ndarray
     target_shape: Tuple[int, ...]
     sources: Any = None
+    detectors: Any = None
+    wpt: Any = None
+    acquisition: Domain | None = None
+    eval_points: Any = None
+    pairing: str | None = None
+    element_measures: Any = None
+    front: int | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +202,9 @@ class HybridBackend:
     time_reversal: Optional[HybridOperation] = None
     adjoint: Optional[HybridOperation] = None
     name: str = "low-frequency backend"
+
+    detector_api: bool = False
+    requires_image_transform: bool = False
 
     def __post_init__(self) -> None:
         """Validate that the backend exposes at least one operation."""
@@ -248,8 +268,20 @@ class HybridBackend:
         operations: dict[str, HybridOperation] = {}
 
         if callable(getattr(solver, "forward", None)):
+            detector_solver = _for_spatial_input(solver)
 
             def forward(component: jnp.ndarray, context: HybridContext) -> Any:
+                if context.detectors is not None:
+                    kwargs = (
+                        {"wpt": context.wpt} if isinstance(solver, MSGBSolver) else {}
+                    )
+                    return detector_solver.forward(
+                        component,
+                        context.component_domain,
+                        detectors=context.detectors,
+                        ts=context.ts,
+                        **kwargs,
+                    )
                 return solver.forward(
                     component,
                     context.component_domain,
@@ -262,6 +294,17 @@ class HybridBackend:
         if callable(getattr(solver, "time_reversal", None)):
 
             def time_reversal(component: jnp.ndarray, context: HybridContext) -> Any:
+                if context.detectors is not None:
+                    kwargs = dict(
+                        detectors=context.detectors,
+                        ts=context.ts,
+                        eval_points=context.eval_points,
+                    )
+                    if isinstance(solver, MSGBSolver):
+                        kwargs.update(data_wpt=context.wpt, front=context.front)
+                    return solver.time_reversal(
+                        component, context.component_domain, **kwargs
+                    )
                 return solver.time_reversal(
                     component,
                     context.component_domain,
@@ -275,6 +318,19 @@ class HybridBackend:
         if callable(getattr(solver, "adjoint", None)):
 
             def adjoint(component: jnp.ndarray, context: HybridContext) -> Any:
+                if context.detectors is not None:
+                    kwargs = dict(
+                        detectors=context.detectors,
+                        ts=context.ts,
+                        eval_points=context.eval_points,
+                    )
+                    if isinstance(solver, MSGBSolver):
+                        kwargs.update(data_wpt=context.wpt, front=context.front)
+                    kwargs.update(
+                        pairing=context.pairing,
+                        element_measures=context.element_measures,
+                    )
+                    return solver.adjoint(component, context.component_domain, **kwargs)
                 return solver.adjoint(
                     component,
                     context.component_domain,
@@ -285,11 +341,21 @@ class HybridBackend:
 
             operations["adjoint"] = adjoint
 
+        try:
+            detector_api = all(
+                "detectors" in signature(getattr(solver, op)).parameters
+                for op in operations
+            )
+        except (TypeError, ValueError):
+            # Some extension callables expose no inspectable Python signature.
+            detector_api = False
         return cls(
             forward=operations.get("forward"),
             time_reversal=operations.get("time_reversal"),
             adjoint=operations.get("adjoint"),
             name=backend_name,
+            detector_api=detector_api,
+            requires_image_transform=isinstance(solver, MSGBSolver),
         )
 
 
@@ -374,7 +440,7 @@ class HybridSolver(eqx.Module):
             Alternative: pass config parameters as kwargs.
         """
         self.lf_backend = lf_backend
-        self.hf_solver = hf_solver
+        self.hf_solver = _for_spatial_input(hf_solver)
 
         if config is not None and config_kwargs:
             raise ValueError("Pass either config or keyword configuration, not both.")
@@ -609,8 +675,8 @@ class HybridSolver(eqx.Module):
                     lf_result, context.target_shape, order=self.config.order
                 )
             if operation == "forward" and self.config.interp_method == "fourier":
-                # Correct unitary-crop inflation when the field and detector
-                # records have different numbers of spatial axes.
+                # Correct unitary-crop inflation when the field and the sensor
+                # data have different numbers of spatial axes.
                 output_ratio = math.prod(
                     target / source
                     for source, target in zip(source_shape, context.target_shape)
@@ -628,10 +694,13 @@ class HybridSolver(eqx.Module):
     def _split_frequencies(
         self,
         data: jnp.ndarray,
-        mask: jnp.ndarray,
+        mask: jnp.ndarray | None,
         wpt: MSWPT,
         domain: Domain,
-    ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, Domain]:
+        *,
+        downsample=None,
+        input_type=None,
+    ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray | None, Domain]:
         """
         Split data into high- and low-frequency components.
 
@@ -660,14 +729,14 @@ class HybridSolver(eqx.Module):
         return split_frequency_components(
             p0=data,
             sensors_mask=mask,
-            input_type=self.config.input_type,
+            input_type=self.config.input_type if input_type is None else input_type,
             output_type="spatial",
             wpt=wpt,
             box_corners=self.config.box_corners,
             windowing=wpt.windowing,
             domain=domain,
             cutoff_freq=self.config.cutoff_freq,
-            downsample=self.config.downsample,
+            downsample=self.config.downsample if downsample is None else downsample,
             use_pow2=self.config.use_pow2,
         )
 
@@ -703,24 +772,30 @@ class HybridSolver(eqx.Module):
             if method == "forward":
                 return self.hf_solver.forward(data, domain, sensors, ts, wpt, **kwargs)
             if method == "time_reversal":
-                return self.hf_solver.time_reversal(
-                    data,
-                    domain,
-                    sensors,
-                    kwargs["sources"],
-                    ts,
-                    kwargs["data_domain"],
-                    kwargs["data_wpt"],
+                return cast(
+                    jnp.ndarray,
+                    self.hf_solver.time_reversal(
+                        data,
+                        domain,
+                        sensors,
+                        kwargs["sources"],
+                        ts,
+                        kwargs["data_domain"],
+                        kwargs["data_wpt"],
+                    ),
                 )
             if method == "adjoint":
-                return self.hf_solver.adjoint(
-                    data,
-                    domain,
-                    sensors,
-                    kwargs["sources"],
-                    ts,
-                    kwargs["data_domain"],
-                    kwargs["data_wpt"],
+                return cast(
+                    jnp.ndarray,
+                    self.hf_solver.adjoint(
+                        data,
+                        domain,
+                        sensors,
+                        kwargs["sources"],
+                        ts,
+                        kwargs["data_domain"],
+                        kwargs["data_wpt"],
+                    ),
                 )
             raise ValueError(f"Unknown HF method: {method!r}")
 
@@ -753,13 +828,77 @@ class HybridSolver(eqx.Module):
                 stacklevel=3,
             )
 
+    def _forward_at_detectors(self, p0, domain, detectors, ts, wpt):
+        from beamax.solvers._detectors import grid_detectors
+        from beamax.surfaces import DetectorSurface
+
+        is_chart = isinstance(detectors, DetectorSurface)
+        if is_chart:
+            mask = None
+            count = detectors.num_sensors
+        else:
+            mask, _ = grid_detectors(domain, detectors)
+            count = int(mask.sum())
+        high, low, _, coarse = self._split_frequencies(p0, None, wpt, domain)
+        lf_detectors = detectors
+        if coarse.N != domain.N:
+            if self.lf_backend.requires_image_transform:
+                aligned = False
+            elif is_chart:
+                try:
+                    detectors.to_mask(coarse)
+                    aligned = True
+                except ValueError:
+                    aligned = False
+            else:
+                # Work in integer indices to test alignment without coordinate roundoff.
+                assert mask is not None
+                scaled = np.argwhere(mask) * np.asarray(coarse.N)
+                aligned = not np.any(scaled % np.asarray(domain.N))
+                if aligned:
+                    lf_detectors = np.zeros(coarse.N, dtype=bool)
+                    lf_detectors[tuple((scaled // np.asarray(domain.N)).T)] = True
+            if not aligned:
+                high, low, _, coarse = self._split_frequencies(
+                    p0, None, wpt, domain, downsample=False
+                )
+        low = low.real * math.sqrt(math.prod(coarse.N) / math.prod(domain.N))
+        times = self._extend_time(ts)
+        expected = (len(times), count)
+        if isinstance(self.hf_solver, MSGBSolver):
+            hf = self.hf_solver.forward(
+                high.real, domain, detectors=detectors, ts=times, wpt=wpt
+            )
+        else:
+            hf = self.hf_solver.forward(
+                high.real, domain, detectors=detectors, ts=times
+            )
+        if self.lf_backend.detector_api:
+            ctx = HybridContext(
+                domain, coarse, None, times, expected, detectors=lf_detectors, wpt=wpt
+            )
+            lf = self.lf_backend.require("forward")(low, ctx)
+        else:
+            lf_mask, order = grid_detectors(coarse, lf_detectors)
+            ctx = HybridContext(domain, coarse, lf_mask, times, expected)
+            lf = self.lf_backend.require("forward")(low, ctx)
+            if order is not None:
+                lf = jnp.asarray(lf)[:, order.mask_to_chart]
+        if np.shape(hf) != expected or np.shape(lf) != expected:
+            raise ValueError(
+                f"Both hybrid components must return pressure with shape {expected}."
+            )
+        return self._apply_window(jnp.asarray(hf) + jnp.asarray(lf))[: len(ts)]
+
     def forward(
         self,
         p0: jnp.ndarray,
         domain: Domain,
-        sensors: Sensor,
-        ts: jnp.ndarray,
-        wpt: MSWPT,
+        sensors=None,
+        ts=None,
+        wpt=None,
+        *,
+        detectors=None,
     ) -> jnp.ndarray:
         """
         Forward solve with hybrid approach.
@@ -782,6 +921,14 @@ class HybridSolver(eqx.Module):
         jnp.ndarray
             Sensor data, shape (Nt, Ns)
         """
+        if ts is None or wpt is None:
+            raise TypeError("Hybrid forward requires ts and wpt.")
+        if detectors is not None:
+            if sensors is not None:
+                raise TypeError("Give only one of detectors and sensors.")
+            return self._forward_at_detectors(p0, domain, detectors, ts, wpt)
+        if sensors is None:
+            raise TypeError("Give a detector surface or mask.")
         self._validate_configuration(domain)
 
         mask = sensors.binary_mask if isinstance(sensors, Sensor) else sensors
@@ -822,16 +969,80 @@ class HybridSolver(eqx.Module):
 
         return hf_result + lf_result
 
+    def _inverse_at_detectors(
+        self,
+        operation,
+        data,
+        domain,
+        detectors,
+        ts,
+        data_wpt,
+        eval_points,
+        front,
+        pairing=None,
+        element_measures=None,
+    ):
+        from beamax.solvers._detectors import chart_data, oriented_surface
+        from beamax.surfaces import DetectorSurface
+
+        surface = oriented_surface(domain, detectors, front)
+        data, acquisition = chart_data(data, surface, ts, data_wpt)
+        # Split measured pressure in its time/chart coordinates. Keep both
+        # quadrature rules on the measured samples and both images on one grid.
+        high, low, _, _ = self._split_frequencies(
+            data, None, data_wpt, acquisition, downsample=False, input_type="spatial"
+        )
+        if not jnp.iscomplexobj(data):
+            high, low = high.real, low.real
+        target = domain.N if eval_points is None else np.shape(eval_points)[:-1]
+        ctx = HybridContext(
+            domain,
+            domain,
+            None,
+            ts,
+            target,
+            detectors=detectors,
+            wpt=data_wpt,
+            acquisition=acquisition,
+            eval_points=eval_points,
+            front=front,
+            pairing=pairing,
+            element_measures=element_measures,
+        )
+        if not self.lf_backend.detector_api:
+            raise ValueError(
+                "The LF inverse backend must support the detector interface."
+            )
+        # A mask carries flat C-order channels. Preserve its ordering on injection.
+        if not isinstance(detectors, DetectorSurface):
+            high, low = high.reshape(len(ts), -1), low.reshape(len(ts), -1)
+        lf = jnp.asarray(self.lf_backend.require(operation)(low, ctx))
+        hf_backend = HybridBackend.from_beamax_solver(self.hf_solver)
+        if not hf_backend.detector_api:
+            raise ValueError(
+                "The HF inverse backend must support the detector interface."
+            )
+        hf = jnp.asarray(hf_backend.require(operation)(high, ctx))
+        if hf.shape != target or lf.shape != target:
+            raise ValueError(
+                f"Both hybrid inverse components must return shape {target}."
+            )
+        return hf + lf
+
     def time_reversal(
         self,
         data: jnp.ndarray,
         domain: Domain,
-        sensors: Sensor,
-        sources: Sensor,
-        ts: jnp.ndarray,
-        data_domain: Domain,
-        data_wpt: MSWPT,
-        img_wpt: MSWPT,
+        sensors=None,
+        sources=None,
+        ts=None,
+        data_domain=None,
+        data_wpt=None,
+        img_wpt=None,
+        *,
+        detectors=None,
+        eval_points=None,
+        front=None,
     ) -> jnp.ndarray:
         """
         Time reversal with hybrid approach.
@@ -864,6 +1075,38 @@ class HybridSolver(eqx.Module):
         -----
         Time extension/windowing not used for time reversal (applies only to forward).
         """
+        if detectors is not None:
+            if any(v is not None for v in (sources, sensors, data_domain)):
+                raise TypeError("Give detectors and ts for the acquisition.")
+            return self._inverse_at_detectors(
+                "time_reversal",
+                data,
+                domain,
+                detectors,
+                ts,
+                data_wpt,
+                eval_points,
+                front,
+            )
+        if any(
+            v is not None
+            for v in (
+                eval_points,
+                front,
+            )
+        ):
+            raise TypeError("These options require detectors.")
+        if (
+            sensors is None
+            or sources is None
+            or ts is None
+            or data_domain is None
+            or data_wpt is None
+            or img_wpt is None
+        ):
+            raise TypeError(
+                "Give the inverse acquisition grid, times, detectors and transforms."
+            )
         self._validate_configuration(domain)
 
         mask = sensors.binary_mask if isinstance(sensors, Sensor) else sensors
@@ -909,12 +1152,18 @@ class HybridSolver(eqx.Module):
         self,
         data: jnp.ndarray,
         domain: Domain,
-        sensors: Sensor,
-        sources: Sensor,
-        ts: jnp.ndarray,
-        data_domain: Domain,
-        data_wpt: MSWPT,
-        img_wpt: MSWPT,
+        sensors=None,
+        sources=None,
+        ts=None,
+        data_domain=None,
+        data_wpt=None,
+        img_wpt=None,
+        *,
+        detectors=None,
+        eval_points=None,
+        front=None,
+        pairing=None,
+        element_measures=None,
     ) -> jnp.ndarray:
         """
         Adjoint solve with hybrid approach.
@@ -945,6 +1194,34 @@ class HybridSolver(eqx.Module):
         jnp.ndarray
             Adjoint reconstruction
         """
+        if detectors is not None:
+            if any(v is not None for v in (sources, sensors, data_domain)):
+                raise TypeError("Give detectors and ts for the acquisition.")
+            return self._inverse_at_detectors(
+                "adjoint",
+                data,
+                domain,
+                detectors,
+                ts,
+                data_wpt,
+                eval_points,
+                front,
+                pairing,
+                element_measures,
+            )
+        if any(v is not None for v in (eval_points, front, pairing, element_measures)):
+            raise TypeError("These options require detectors.")
+        if (
+            sensors is None
+            or sources is None
+            or ts is None
+            or data_domain is None
+            or data_wpt is None
+            or img_wpt is None
+        ):
+            raise TypeError(
+                "Give the inverse acquisition grid, times, detectors and transforms."
+            )
         self._validate_configuration(domain)
 
         mask = sensors.binary_mask if isinstance(sensors, Sensor) else sensors

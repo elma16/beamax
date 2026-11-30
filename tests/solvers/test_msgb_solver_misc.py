@@ -142,6 +142,21 @@ def test_terminal_pallas_selects_pallas_inverse_evaluation():
     assert solver._effective_inverse_aggregate_method() == "pallas"
 
 
+@pytest.mark.parametrize(
+    "forward_integrator, expected",
+    [
+        (gb_solvers.solve_hom_diag, gb_solvers.solve_hom_TR),
+        (gb_solvers.solve_hom_general, gb_solvers.solve_hom_TR),
+        (gb_solvers.solve_ODE_base, gb_solvers.solve_ODE_batch_t),
+    ],
+)
+def test_default_inverse_integrator_accepts_per_beam_times(
+    forward_integrator, expected
+):
+    solver = MSGBSolver(4, "top_n", 4, "spatial", forward_integrator, "all_real")
+    assert solver.tr_ode_solver is expected
+
+
 class TestBeamShardingSpec:
     def test_scalar_input_rejected(self, sharding_strategy):
         """Sharding a scalar (ndim=0) array is undefined and must raise."""
@@ -348,7 +363,7 @@ class TestDiagnosticParamVariants:
             num_boxes_levels=(4,),
             box_aspect_ratio=(1,),
         )
-        wpt = MSWPT(decomp, redundancy=2, windowing="rectangular")
+        wpt = MSWPT(decomp, redundancy=2, windowing="rectangular_mirror")
         half_capacity = sum(
             (end - start) // 2
             for start, end in zip(wpt.coeffs_cumsum[:-1], wpt.coeffs_cumsum[1:])
@@ -398,6 +413,41 @@ def test_hard_threshold_runs_through_public_forward():
     assert bool(jnp.all(jnp.isfinite(result)))
 
 
+@pytest.mark.parametrize(
+    "ode_solver", [gb_solvers.solve_hom_diag, gb_solvers.solve_ODE_base]
+)
+def test_public_forward_keeps_zero_launch_for_delayed_samples(ode_solver):
+    domain, wpt = _build_small_1d_setup(periodic=True)
+    sensors = jnp.array([[0.13], [0.41]])
+    p0 = jnp.cos(6.0 * jnp.pi * domain.grid[:, 0])
+    times = jnp.linspace(0.0, 0.1, 5)
+    solver = MSGBSolver(
+        thr=2,
+        thr_strat="top_n",
+        batch_size=4,
+        input_type="spatial",
+        ode_solver=ode_solver,
+        sum_method="scan_real",
+    )
+
+    full = solver.forward(p0, domain, sensors, times, wpt)
+    delayed = solver.forward(p0, domain, sensors, times[2:], wpt)
+    single = solver.forward(p0, domain, sensors, times[3:4], wpt)
+
+    assert delayed.shape == (3, 2)
+    assert single.shape == (1, 2)
+    assert jnp.allclose(delayed, full[2:], rtol=1e-7, atol=1e-8)
+    assert jnp.allclose(single, full[3:4], rtol=1e-7, atol=1e-8)
+
+
+def test_public_forward_rejects_negative_sample_times(simple_solver):
+    domain, wpt = _build_small_1d_setup()
+    with pytest.raises(ValueError, match="sample times must be nonnegative"):
+        simple_solver.forward(
+            jnp.ones(domain.N), domain, domain.grid, jnp.array([-0.01, 0.0]), wpt
+        )
+
+
 def test_real_inverse_methods_reject_complex_boundary_data(simple_solver):
     domain, wpt = _build_small_1d_setup(periodic=False)
     sensors = geometry.Sensor(domain=domain, binary_mask=jnp.ones(domain.N))
@@ -408,6 +458,32 @@ def test_real_inverse_methods_reject_complex_boundary_data(simple_solver):
         simple_solver.time_reversal(data, domain, sensors, sensors, ts, domain, wpt)
     with pytest.raises(ValueError, match=r"adjoint data requires an \*_complex"):
         simple_solver.adjoint(data, domain, sensors, sensors, ts, domain, wpt)
+
+
+@pytest.mark.parametrize("method", ["time_reversal", "adjoint"])
+def test_public_inverse_requires_lossless_domain(method):
+    domain, wpt = _build_small_1d_setup()
+    absorbing = geometry.Domain(
+        N=domain.N, dx=domain.dx, periodic=domain.periodic, c=domain.c, lam=0.4
+    )
+    sources = geometry.Sensor(
+        domain=absorbing, binary_mask=jnp.zeros(domain.N).at[0].set(1)
+    )
+    sensors = geometry.Sensor(domain=absorbing, binary_mask=jnp.ones(domain.N))
+    ts = jnp.arange(domain.N[0]) * domain.dx[0]
+    data = jnp.sin(jnp.pi * ts / ts[-1])
+    solver = MSGBSolver(
+        thr=4,
+        thr_strat="top_n",
+        batch_size=4,
+        input_type="spatial",
+        ode_solver=gb_solvers.solve_hom_diag,
+        tr_ode_solver=gb_solvers.solve_hom_TR,
+        sum_method="scan_real",
+    )
+
+    with pytest.raises(NotImplementedError, match="requires a lossless domain"):
+        getattr(solver, method)(data, absorbing, sensors, sources, ts, domain, wpt)
 
 
 @pytest.mark.parametrize(
@@ -493,13 +569,25 @@ def test_form_adjoint_source_rejects_mismatched_detector_count():
         form_adjoint_source(data, 0.1, jnp.ones(5), None)
 
 
-def test_prepare_adjoint_uses_raw_spacetime_coefficients(monkeypatch):
-    """Boundary-source analysis must not insert an IVP half-wave factor 1/2."""
+@pytest.mark.parametrize(
+    ("sum_method", "expected_amplitudes"),
+    [
+        ("all_real", jnp.array([1.0, 4.0])),
+        ("all_complex", jnp.array([3.0, 4.0])),
+    ],
+)
+def test_prepare_adjoint_uses_half_frame_for_real_renderer(
+    monkeypatch, sum_method, expected_amplitudes
+):
+    """A real adjoint budget counts representatives, not conjugate pairs."""
 
     class FakeWPT:
+        has_conjugate_frame = True
         # Force the raw, materialized coefficient path under test.
         windowing = "none"
         total_coeffs = 4
+        coeffs_cumsum = jnp.array([0, 4])
+        half_mask = jnp.array([1.0, 1.0, 0.0, 0.0])
 
         def forward(self, source, input_type):
             assert input_type == "spatial"
@@ -530,7 +618,7 @@ def test_prepare_adjoint_uses_raw_spacetime_coefficients(monkeypatch):
         batch_size=2,
         input_type="spatial",
         ode_solver=gb_solvers.solve_ODE_base,
-        sum_method="all_real",
+        sum_method=sum_method,
     )
     params = solver._prepare_adj_params(
         source=jnp.ones(4),
@@ -539,8 +627,78 @@ def test_prepare_adjoint_uses_raw_spacetime_coefficients(monkeypatch):
         sources=object(),
     )
 
-    # top_n returns the selected values in increasing magnitude: 3 then 4.
-    assert jnp.array_equal(params[4].ravel(), jnp.array([3.0, 4.0]))
+    # The real renderer sees only the first conjugate half, whereas a complex
+    # renderer keeps the two largest coefficients from the full signed frame.
+    assert jnp.array_equal(params[4].ravel(), expected_amplitudes)
+
+
+@pytest.mark.parametrize(
+    ("sum_method", "data", "expected_amplitudes"),
+    [
+        ("all_real", jnp.ones(4), jnp.array([0.5, 2.0])),
+        (
+            "all_complex",
+            jnp.ones(4, dtype=jnp.complex128),
+            jnp.array([1.5, 2.0]),
+        ),
+    ],
+)
+def test_prepare_time_reversal_uses_half_frame_for_real_renderer(
+    monkeypatch, sum_method, data, expected_amplitudes
+):
+    """Real TR selects one representative per conjugate-frequency pair."""
+
+    class FakeWPT:
+        has_conjugate_frame = True
+        windowing = "none"
+        total_coeffs = 4
+        coeffs_cumsum = jnp.array([0, 4])
+        half_mask = jnp.array([1.0, 1.0, 0.0, 0.0])
+
+        def forward(self, source, input_type):
+            del source
+            assert input_type == "spatial"
+            return jnp.array([1.0, 4.0, 2.0, 3.0])
+
+    def fake_compute_tr_parameters(indices, data_domain, data_wpt, sources):
+        del data_domain, data_wpt, sources
+        b = indices.shape[0]
+        return (
+            jnp.zeros((b, 1)),
+            1j * jnp.ones((b, 1, 1)),
+            jnp.zeros((b, 1)),
+            jnp.ones((b,)),
+            jnp.ones((b, 1)),
+            jnp.ones((b, 1)),
+            jnp.zeros((b, 2)),
+        )
+
+    monkeypatch.setattr(
+        MSGBSolver,
+        "_validate_boundary_data",
+        lambda self, *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        msgb_solver_module,
+        "compute_TR_parameters",
+        fake_compute_tr_parameters,
+    )
+    solver = MSGBSolver(
+        thr=2,
+        thr_strat="top_n",
+        batch_size=2,
+        input_type="spatial",
+        ode_solver=gb_solvers.solve_ODE_base,
+        sum_method=sum_method,
+    )
+    params = solver._prepare_tr_params(
+        data=data,
+        data_domain=object(),
+        data_wpt=FakeWPT(),
+        sources=object(),
+    )
+
+    assert jnp.array_equal(params[4].ravel(), expected_amplitudes)
 
 
 def test_c_inverse_squared_output_weight_closes_constant_speed_mode_identity():

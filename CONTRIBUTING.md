@@ -21,10 +21,15 @@ dependencies with `uv add` so `uv.lock` stays in sync (CI runs
 ## Checks
 
 ```bash
-uv run pytest                  # full suite
+uv run pytest -n auto          # full suite on every CPU core
 uv run pytest tests/test_gb.py # single file
 uv run pytest -k "test_name"   # single test by name
 ```
+
+Most of the test time is spent compiling small XLA programs. `tests/conftest.py`
+stores them in `.jax_cache/`, so later runs reuse them. Set
+`JAX_COMPILATION_CACHE_DIR` to move the cache, or
+`BEAMAX_TEST_COMPILATION_CACHE=0` to compile everything afresh.
 
 Missing optional dependencies skip their tests. Validated runners can enable
 the otherwise-disabled k-Wave C++ tests with
@@ -39,7 +44,8 @@ brew install fftw hdf5 zlib
 ```
 
 Use [Ruff](https://docs.astral.sh/ruff/) for linting and formatting. Pre-commit
-runs Ruff, strips notebooks, and runs fast tests; pre-push runs the full suite.
+runs Ruff, strips notebooks outside `examples/`, and runs fast tests; pre-push
+runs the full suite.
 `E501` is disabled, but keep lines readable.
 
 ## Documentation
@@ -55,8 +61,13 @@ uv run mkdocs serve
 - Put self-contained public examples under `examples/`; keep research,
   profiling, and data-dependent scripts outside the gallery.
 - Give public scripts a module docstring, a `main()` guard, and small defaults.
-- Run `uv run python tools/finalize_examples.py` to generate or update Colab
-  notebooks. Mark notebook-free scripts with `Example notebook: false`.
+- Run `uv run python tools/finalize_examples.py` after changing an example. It
+  rebuilds the notebook from the script and executes it, so the committed
+  notebook shows its figures and printed results. Running every notebook takes
+  about two minutes and needs the `kwave`, `viz-mpl` and `autodiff` extras.
+  Add `--execute-all` to rerun notebooks whose code is unchanged, for example
+  after a library change. Mark notebook-free scripts with
+  `Example notebook: false`.
 - Run `uv run python tools/gen_examples_readme.py` after public example changes.
 
 ## Pull requests

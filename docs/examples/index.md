@@ -1,33 +1,26 @@
 # Examples
 
-Run an example from the repository root:
+Each example is a script split into cells. Open it as a notebook in Colab, or
+run the cells one at a time in an editor that understands `# %%` markers. Change
+the phantom, the detectors or the number of beams and rerun from that cell.
 
-```bash
-python examples/<category>/<file>.py
+| Example | What you will see | Notebook |
+| --- | --- | --- |
+| [Quickstart](quickstart.md) | A low- and a high-frequency wave packet imaged with a ring of 256 detectors, comparing the sensor data, time reversals and adjoints of k-Wave and MSGB. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb) |
+| [Limited view](reconstruction.md) | A square reconstructed from a planar sensor on one face or a semicircle, with k-Wave, MSGB and the Hybrid solver side by side. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb) |
+
+The examples use double precision. MSGB runs on the selected JAX device and
+the Python k-Wave backend runs on the CPU. Each example displays its plot in a
+notebook and saves a PNG under `plots/`.
+
+To run the scripts locally, install the example dependencies from the checkout.
+
+```sh
+python -m pip install -e ".[kwave,viz-mpl]"
+python examples/quickstart/2d_ring_quickstart.py
 ```
 
-Set `MPLBACKEND=Agg` when running headless.
-Each example page lists any optional requirements and its Colab notebook.
-
-## Gallery
-
-### Forward propagation
-
-- [MSGB vs k-Wave](forward.md#msgb-vs-k-wave) — compare 2D forward sensor data.
-
-### Reconstruction
-
-- [2D time reversal and adjoint](reconstruction.md#2d-time-reversal-and-adjoint) — optional k-Wave inverse comparison.
-
-### Rays and autodiff
-
-- [2D ray bending](rays.md#2d-ray-bending) — trace a fan of rays through a smooth speed field.
-- [2D rays autodiff](rays.md#2d-rays-autodiff) — optimize a neural `c(x)` field with autodiff through the ray ODE.
-
-### Single Gaussian beam diagnostics
-
-- [Single Gaussian beam absorption](single-gaussian-beam.md#single-gaussian-beam-absorption) — absorbing-beam comparison.
-
-### Diagnostics
-
-- [Memory planning](diagnostics.md#memory-planning) — compare static MSGB memory estimates with a device budget.
+For other detector shapes, the [detector surface guide](../api/surfaces.md)
+explains how to order measured traces and reconstruct a region of interest.
+To run your own low-frequency solver in the Hybrid solver, see the
+[Hybrid solver API](../api/solvers/hybrid_solver.md).

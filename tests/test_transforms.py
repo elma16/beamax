@@ -10,37 +10,22 @@ jax.config.update("jax_enable_x64", True)
 redundancy = 2
 
 
-def generate_test_params():
-    params = []
-    for num_levels in range(1, 3):
-        for N in [
-            (128,),
-            (128, 128),
-            (256, 128),
-            (128, 256),
-        ]:
-            num_boxes_outer_level = tuple(
-                [2 ** (level + 2) for level in range(num_levels)]
-            )
-            box_aspect_ratio = (1,) * len(N)
-            for windowing in ["rectangular", "rectangular_mirror"]:
-                params.append(
-                    (num_levels, N, num_boxes_outer_level, box_aspect_ratio, windowing)
-                )
-
-    for num_levels in range(1, 3):
-        N = (128, 128)
-        num_boxes_outer_level = tuple([2 ** (level + 2) for level in range(num_levels)])
-        for box_aspect_ratio in [(2, 1), (4, 1), (1, 2), (1, 4)]:
-            for windowing in ["rectangular", "rectangular_mirror"]:
-                params.append(
-                    (num_levels, N, num_boxes_outer_level, box_aspect_ratio, windowing)
-                )
-
-    return params
-
-
-all_params = generate_test_params()
+# Every grid shape and anisotropic box ratio, with each pairing of level count
+# and window type, instead of the full product of all four.
+roundtrip_params = [
+    (1, (128,), (4,), (1,), "rectangular"),
+    (2, (128,), (4, 8), (1,), "rectangular_mirror"),
+    (1, (128, 128), (4,), (1, 1), "rectangular_mirror"),
+    (2, (128, 128), (4, 8), (1, 1), "rectangular"),
+    (1, (256, 128), (4,), (1, 1), "rectangular"),
+    (2, (256, 128), (4, 8), (1, 1), "rectangular_mirror"),
+    (1, (128, 256), (4,), (1, 1), "rectangular_mirror"),
+    (2, (128, 256), (4, 8), (1, 1), "rectangular"),
+    (1, (128, 128), (4,), (2, 1), "rectangular_mirror"),
+    (2, (128, 128), (4, 8), (4, 1), "rectangular"),
+    (2, (128, 128), (4, 8), (1, 2), "rectangular_mirror"),
+    (1, (128, 128), (4,), (1, 4), "rectangular"),
+]
 
 
 # These cases pair dimensions, levels, window types, and anisotropy without
@@ -119,7 +104,7 @@ def random_input(setup_transform):
     return jax.random.normal(real_key, N) + 1j * jax.random.normal(imag_key, N)
 
 
-@pytest.mark.parametrize("setup_transform", all_params, indirect=True)
+@pytest.mark.parametrize("setup_transform", roundtrip_params, indirect=True)
 def test_inv_fwd_is_f(setup_transform, random_input):
     """Test that the inverse transform of the forward transform is the original function"""
     wpt, _, _ = setup_transform
@@ -227,3 +212,26 @@ def test_inv_transform_linear(setup_transform):
 
     assert jnp.allclose(f_sum, f1 + f2, atol=1e-16)
     assert jnp.allclose(f_scaled, a * f1, atol=1e-16)
+
+
+@pytest.mark.parametrize(
+    "shape,boxes,redundancy", [((64, 96), 4, 2), ((24,), 6, 2), ((12,), 4, 1)]
+)
+def test_round_trip_with_shifted_centres_and_odd_support(shape, boxes, redundancy):
+    decomp = DyadicDecomposition(1, shape, (boxes,), (1,) * len(shape))
+    wpt = transforms.MSWPT(decomp, redundancy, "rectangular")
+    field = jax.random.normal(jax.random.PRNGKey(5), shape)
+
+    reconstructed = wpt.inverse(wpt.forward(field, "spatial"), "spatial")
+
+    assert jnp.allclose(field, reconstructed, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("operation", ["forward", "inverse"])
+def test_mswpt_rejects_incorrect_input_length(operation):
+    decomp = DyadicDecomposition(1, (16,), (4,), (1,))
+    wpt = transforms.MSWPT(decomp, 2, "rectangular")
+    size = decomp.N[0] if operation == "forward" else wpt.total_coeffs
+
+    with pytest.raises(ValueError, match="must have shape"):
+        getattr(wpt, operation)(jnp.zeros(size + 1), "spatial")

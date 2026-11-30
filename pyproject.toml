@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "beamax"
 description = "Multiscale Gaussian Beams in JAX"
-version = "0.3.0"
+version = "0.4.0"
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
@@ -57,6 +57,9 @@ dev = [
   "mkdocs",
   "mkdocs-material",
   "mkdocstrings-python",
+  "pytest-xdist>=3.6",
+  "nbclient>=0.11.0",
+  "ipykernel>=7.4.0",
 ]
 
 viz-mpl = ["matplotlib>=3.7"]

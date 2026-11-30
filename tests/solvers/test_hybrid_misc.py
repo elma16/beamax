@@ -16,9 +16,11 @@ from beamax.solvers.hybrid_solver import (
 )
 from beamax.solvers.hybrid_solver_utils import (
     downsample_domain,
+    downsample_p0,
     find_bounding_corner_indices,
     get_indices_between_two_opposing_corners,
     get_indices_with_norm_less_than,
+    resize_sensor_mask,
     split_frequency_components,
 )
 
@@ -503,11 +505,37 @@ def test_downsample_domain_preserves_and_resamples_medium_fields():
 
     assert coarse.N == (2, 2)
     assert coarse.dx == pytest.approx((0.2, 0.4))
-    assert coarse.sound_speed_array.shape == (2, 2)
-    assert coarse.alpha_coeff_array.shape == (2, 2)
+    assert jnp.allclose(coarse.sound_speed_array, c[::2, ::2])
+    assert jnp.allclose(coarse.alpha_coeff_array, alpha[::2, ::2])
     assert jnp.allclose(coarse.density_array, 1000.0)
     assert jnp.allclose(coarse.alpha_power_array, 1.5)
     assert coarse.lam == pytest.approx(0.25)
+
+
+def test_downsample_domain_interpolates_integer_medium_values():
+    domain = geometry.Domain(
+        N=(5,), dx=(1.0,), c=jnp.arange(1400, 1405), periodic=(False,)
+    )
+    coarse = downsample_domain(domain, jnp.zeros((3,)))
+    expected = 1400 + jnp.arange(3) * (5 / 3)
+    assert jnp.issubdtype(coarse.sound_speed_array.dtype, jnp.floating)
+    assert jnp.allclose(coarse.sound_speed_array, expected)
+
+
+def test_crop_preserves_rectangular_fourier_support_and_dc():
+    spectrum = jnp.zeros((8, 12)).at[3, 4].set(2).at[4, 6].set(5)
+    bounds = jnp.array([[3, 5], [4, 9]])
+    cropped = downsample_p0(spectrum, bounds, use_power_of_two=False)
+    assert cropped.shape == (2, 5)
+    assert cropped[0, 0] == 2
+    assert cropped[1, 2] == 5
+
+
+def test_resize_sensor_mask_rounds_active_voxels_to_target_coordinates():
+    mask = jnp.zeros((8, 12), dtype=bool).at[2, 4].set(True).at[7, 11].set(True)
+    resized = resize_sensor_mask(mask, (4, 3))
+    expected = jnp.zeros((4, 3), dtype=bool).at[1, 1].set(True).at[3, 2].set(True)
+    assert jnp.array_equal(resized, expected)
 
 
 def test_find_bounding_corner_indices_empty_raises():
@@ -633,3 +661,82 @@ def test_split_frequency_components_empty_lf_warns_and_returns_zero_lf():
     assert jnp.allclose(p0_lf, 0.0)
     assert mask_out is sensors_mask
     assert dom_out is domain
+
+
+def test_hybrid_fourier_input_with_fourier_configured_msgb():
+    import numpy as np
+    from beamax import Domain, DyadicDecomposition, MSWPT, Sensor
+    from beamax.gb.gb_solvers import solve_hom_diag
+    from beamax.solvers import MSGBSolver
+
+    dom = Domain((32,), (0.1,), (True,), c=1.0)
+    wpt = MSWPT(DyadicDecomposition(1, dom.N, (4,), (1,)), 2, "rectangular_mirror")
+    p = jnp.cos(2 * jnp.pi * 8 * jnp.arange(32) / 32)
+    src = Sensor(dom, binary_mask=jnp.ones(dom.N))
+    ts = jnp.array([0.0, 0.1])
+    lf = HybridBackend(
+        forward=lambda arr, ctx: jnp.broadcast_to(arr, (len(ts), len(arr)))
+    )
+
+    def run(input_type, field):
+        beams = MSGBSolver(32, "top_n", 8, input_type, solve_hom_diag, "all_real")
+        solver = HybridSolver(
+            hf_solver=beams,
+            lf_backend=lf,
+            cutoff_freq=5,
+            downsample=False,
+            input_type=input_type,
+        )
+        assert beams.input_type == input_type
+        return solver.forward(field, dom, src, ts, wpt)
+
+    np.testing.assert_allclose(
+        run("fourier", utils.unitary_fft(p)), run("spatial", p), atol=2e-6
+    )
+
+
+@pytest.mark.parametrize("normal_cell,size", [(8, 16), (9, 32)])
+@pytest.mark.parametrize("as_mask", [False, True])
+def test_lf_grid_keeps_each_fine_receiver_in_place(normal_cell, size, as_mask):
+    import numpy as np
+    from beamax import Domain, DyadicDecomposition, MSWPT
+    from beamax.surfaces import DetectorSurface
+
+    domain = Domain((32, 32), (0.125,) * 2, (False, False), c=1.0)
+    chart = DetectorSurface.plane(
+        2, value=normal_cell * 0.125, origin=(1.0,), spacing=(0.25,), shape=(4,)
+    )
+    detectors = chart.to_mask(domain).binary_mask if as_mask else chart
+    ts = jnp.arange(4) * 0.025
+    wpt = MSWPT(
+        DyadicDecomposition(2, domain.N, (4, 8), (1, 1)), 2, "rectangular_mirror"
+    )
+    field = 1.0 + 0.25 * jnp.cos(2 * jnp.pi * domain.grid[..., 1] / 4.0)
+
+    class ZeroHF:
+        def forward(self, data, domain, *, detectors, ts):
+            return jnp.zeros((len(ts), 4))
+
+    def record_low(data, ctx):
+        assert tuple(ctx.component_domain.N) == (size, size)
+        mask = np.asarray(ctx.component_sensor_mask, bool)
+        np.testing.assert_array_equal(
+            ctx.component_domain.grid[mask], chart.positions()
+        )
+        return jnp.broadcast_to(data[mask], (len(ctx.ts), 4))
+
+    solver = HybridSolver(
+        hf_solver=ZeroHF(),
+        lf_backend=HybridBackend(forward=record_low),
+        cutoff_freq=4.0,
+        downsample=True,
+        use_pow2=True,
+        use_time_extension=False,
+        use_windowing=False,
+    )
+    actual = solver.forward(field, domain, detectors=detectors, ts=ts, wpt=wpt)
+    _, low, _, _ = solver._split_frequencies(field, None, wpt, domain, downsample=False)
+    reference = low.real[chart.to_mask(domain).binary_mask]
+    np.testing.assert_allclose(
+        actual, np.broadcast_to(reference, (4, 4)), atol=2e-6, rtol=2e-5
+    )

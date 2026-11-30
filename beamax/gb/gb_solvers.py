@@ -32,7 +32,8 @@ class SolverFn(Protocol):
     Protocol for Gaussian beam ODE integrators.
 
     Implementations integrate beam initial data and return beam positions,
-    momenta, Hessians, and amplitudes over time.
+    momenta, Hessians, and amplitudes over time. The input state is defined at
+    the first time in the integration grid.
 
     Notes
     -----
@@ -99,6 +100,25 @@ class SolverFn(Protocol):
         ...
 
 
+def _continuous_determinant_root(interior, signed_time):
+    """Follow the spreading determinant's square root from one at launch."""
+    root = jnp.sqrt(jnp.linalg.det(interior))
+    dimension = interior.shape[-1]
+    if dimension <= 2:
+        return root
+    if dimension == 3:
+        # The two transverse factors are in the half-plane set by signed_time.
+        # Their continued root has the same sign of its imaginary part.
+        return jnp.where(root.imag * signed_time < 0, -root, root)
+
+    # With more transverse factors the phase can wind further. Use their
+    # individual roots for the sign and differentiate the determinant so
+    # repeated eigenvalues keep a smooth derivative.
+    eigenvalues = jnp.linalg.eigvals(jax.lax.stop_gradient(interior))
+    continued = jnp.prod(jnp.sqrt(eigenvalues), axis=-1)
+    return jnp.where((root * jnp.conj(continued)).real < 0, -root, root)
+
+
 def compute_amp_hom_gen(
     p0: jnp.ndarray,
     m0: jnp.ndarray,
@@ -126,9 +146,11 @@ def compute_amp_hom_gen(
         I+\frac{c_0t}{\lVert p_0\rVert}P_\perp M_0
         \right)}}.
         $$
+
+    The determinant root is continued from one at launch.
     """
     d = p0.shape[-1]
-    id = rearrange(jnp.eye(d), "i j -> 1 1 i j")
+    id = rearrange(jnp.eye(d, dtype=p0.dtype), "i j -> 1 1 i j")
     p0 = rearrange(p0, "b d -> b 1 d 1")
     normp = jnp.linalg.norm(p0, axis=-2, keepdims=True)
     c0 = rearrange(c0, "b 1 -> b 1 1 1")
@@ -158,10 +180,10 @@ def compute_amp_hom_gen(
         )
         / normp
     )
-    det = jnp.sqrt(jnp.linalg.det(interior))
-    det = rearrange(det, "b t -> b t 1 1")
+    root = _continuous_determinant_root(interior, (c0 * ts)[..., 0, 0])
+    root = rearrange(root, "b t -> b t 1 1")
     a0 = rearrange(a0, "b -> b 1 1 1")
-    at = a0 / det
+    at = a0 / root
     at = rearrange(at, "b t 1 1 -> b t 1")
 
     return at
@@ -193,7 +215,7 @@ def compute_m_hom_gen(
         $$
     """
     d = p0.shape[-1]
-    id = rearrange(jnp.eye(d), "i j -> 1 1 i j")
+    id = rearrange(jnp.eye(d, dtype=p0.dtype), "i j -> 1 1 i j")
     p0 = rearrange(p0, "b d -> b 1 d 1")
     normp = jnp.linalg.norm(p0, axis=-2, keepdims=True)
     c0 = rearrange(c0, "b 1 -> b 1 1 1")
@@ -290,7 +312,7 @@ def compute_amp_hom_diag_3d(
     Returns
     -------
     jnp.ndarray, shape (b, Nt)
-        Closed-form 3D expression combining axis terms (see source).
+        Closed-form 3D amplitude with the spreading root continued from launch.
     """
     p1, p2, p3 = p0[:, 0] ** 2, p0[:, 1] ** 2, p0[:, 2] ** 2
     a1 = alpha0[:, 0][:, jnp.newaxis]
@@ -307,7 +329,9 @@ def compute_amp_hom_diag_3d(
         + p2[:, jnp.newaxis] * term2
         + p3[:, jnp.newaxis] * term3
     )
-    return a0[:, jnp.newaxis] / jnp.sqrt(denominator)
+    root = jnp.sqrt(denominator)
+    root = jnp.where(root.imag * (c0 * ts) < 0, -root, root)
+    return a0[:, jnp.newaxis] / root
 
 
 def compute_amp_hom_diag(
@@ -357,7 +381,7 @@ def compute_m_hom_diag(
     ts: jnp.ndarray,
 ) -> jnp.ndarray:
     r"""
-    $M(t)$ with diagonal M0 via Sherman–Morrison.
+    $M(t)$ with diagonal M0 via Sherman-Morrison.
 
     Parameters
     ----------
@@ -380,7 +404,7 @@ def compute_m_hom_diag(
     alpha0 = rearrange(alpha0, "b d -> b 1 d 1")
     normp = rearrange(normp, "b 1 -> b 1 1 1")
     ts = rearrange(ts, "nt -> 1 nt 1 1")
-    eye = rearrange(jnp.eye(d), "i j -> 1 1 i j")
+    eye = rearrange(jnp.eye(d, dtype=p0.dtype), "i j -> 1 1 i j")
 
     N0 = alpha0 * eye
     A_diag = 1 + c0 * ts * alpha0 / normp
@@ -435,11 +459,12 @@ def solve_hom_diag(
     mode : jnp.ndarray, shape (b,)
         Hamiltonian branch signs.
     ts : jnp.ndarray, shape (Nt,)
-        Time grid.
+        Time grid whose first entry is the launch time of the supplied state.
     c : Callable
         Homogeneous sound-speed function.
-    lam : Any, optional
-        Ignored compatibility argument.
+    lam : float, optional
+        Constant damping rate. Beam amplitude is multiplied by
+        ``exp(-lam * (t - ts[0]) / 2)``.
     config : Any, optional
         Ignored compatibility argument.
 
@@ -459,11 +484,15 @@ def solve_hom_diag(
     Assumes $c(x)$ is homogeneous, ``M0`` is diagonal, and
     $d\in\{1,2,3\}$. The diagonal and dimensionality assumptions are relaxed by
     :func:`solve_hom_general`.
+
+    For a single target time, pass the launch time followed by the target
+    time and take the last sample.
     """
     d = p0.shape[-1]
     nt = ts.shape[0]
+    ts = ts - ts[0]
 
-    c0 = c(jnp.zeros((d,))) * mode[..., None]
+    c0 = c(jnp.zeros((d,), dtype=x0.dtype)) * mode[..., None]
     normp = jnp.linalg.norm(p0, axis=-1, keepdims=True)
 
     xt = x0[:, None, :] + c0[:, None, :] * (p0 / normp)[:, None, :] * ts[None, :, None]
@@ -473,6 +502,8 @@ def solve_hom_diag(
 
     Mt = compute_m_hom_diag(p0, normp, alpha0, c0, ts)
     At = compute_amp_hom_diag(p0, normp, alpha0, c0, ts, a0)[:, :, None]
+    if lam is not None:
+        At = At * jnp.exp(-0.5 * lam * ts)[None, :, None]
 
     return xt, pt, Mt, At
 
@@ -504,11 +535,12 @@ def solve_hom_general(
     mode : jnp.ndarray, shape (b,)
         Hamiltonian branch signs.
     ts : jnp.ndarray, shape (Nt,)
-        Time grid.
+        Time grid whose first entry is the launch time of the supplied state.
     c : Callable
         Homogeneous sound-speed function.
-    lam : Any, optional
-        Ignored compatibility argument.
+    lam : float, optional
+        Constant damping rate. Beam amplitude is multiplied by
+        ``exp(-lam * (t - ts[0]) / 2)``.
     config : Any, optional
         Ignored compatibility argument.
 
@@ -524,7 +556,8 @@ def solve_hom_general(
         Beam amplitudes over time.
     """
     d = p0.shape[-1]
-    c0 = c(jnp.zeros((d,))) * mode[..., None]
+    ts = ts - ts[0]
+    c0 = c(jnp.zeros((d,), dtype=x0.dtype)) * mode[..., None]
     normp = jnp.linalg.norm(p0, axis=-1, keepdims=True)
 
     xt = x0[:, None, :] + c0[:, None, :] * (p0 / normp)[:, None, :] * ts[None, :, None]
@@ -532,6 +565,8 @@ def solve_hom_general(
 
     Mt = compute_m_hom_gen(p0, m0, c0, ts)
     At = compute_amp_hom_gen(p0, m0, c0, ts, a0)
+    if lam is not None:
+        At = At * jnp.exp(-0.5 * lam * ts)[None, :, None]
 
     return xt, pt, Mt, At
 
@@ -553,21 +588,27 @@ def solve_hom_TR(
     Parameters
     ----------
     xT : jnp.ndarray, shape (b, d)
-        Beam positions at the reference final time.
+        Beam positions at each grid's first time.
     pT : jnp.ndarray, shape (b, d)
-        Beam momenta at the reference final time.
+        Beam momenta at each grid's first time.
     mT : jnp.ndarray, shape (b, d, d)
-        Beam Hessians at the reference final time.
+        Beam Hessians at each grid's first time.
     aT : jnp.ndarray, shape (b,) or (b, 1)
-        Beam amplitudes at the reference final time.
+        Beam amplitudes at each grid's first time.
     mode : jnp.ndarray, shape (b,) or (b, 1)
         Hamiltonian branch signs.
     ts : jnp.ndarray
-        Per-beam or shared time grid.
+        A shared ``(Nt,)`` grid or per-beam ``(b, Nt)`` grids. For a
+        separate launch and target time per beam, pass a ``(b, 2)`` array
+        with the launch times in the first column and take the last sample.
+        A scalar supplies a single shared time. Transposed grids are
+        accepted when only the second axis matches the beam count.
     c : Callable
         Homogeneous sound-speed function.
-    lam : Any, optional
-        Ignored compatibility argument.
+    lam : float, optional
+        Constant damping rate for the signed integration interval.
+        Backward integration increases the amplitude by the inverse
+        of the forward damping factor.
     config : Any, optional
         Ignored compatibility argument.
 
@@ -600,22 +641,16 @@ def solve_hom_TR(
     if ts_arr.ndim == 0:
         ts_beams = jnp.broadcast_to(ts_arr[None], (b, 1))
     elif ts_arr.ndim == 1:
-        # A length-b vector denotes one time per beam.
-        if ts_arr.shape[0] == b and ts_arr.size == b:
-            ts_beams = ts_arr[:, None]
-        else:
-            ts_beams = jnp.broadcast_to(ts_arr[None, :], (b, ts_arr.shape[0]))
+        ts_beams = jnp.broadcast_to(ts_arr, (b, ts_arr.shape[0]))
+    elif ts_arr.ndim == 2 and ts_arr.shape[0] == b:
+        ts_beams = ts_arr
+    elif ts_arr.ndim == 2 and ts_arr.shape[1] == b:
+        ts_beams = ts_arr.T
     else:
-        if ts_arr.shape[0] == b:
-            ts_beams = ts_arr
-        elif ts_arr.ndim == 2 and ts_arr.shape[1] == b:
-            ts_beams = jnp.swapaxes(ts_arr, 0, 1)
-        else:
-            flat = ts_arr.reshape(-1)
-            ts_beams = jnp.broadcast_to(flat[None, :], (b, flat.shape[0]))
+        raise ValueError(f"Expected shared or per-beam time grids, got {ts_arr.shape}.")
 
-    id = rearrange(jnp.eye(d), "i j -> 1 1 i j")
-    c0 = c(jnp.zeros((d,))) * mode[:, None]
+    id = rearrange(jnp.eye(d, dtype=pT.dtype), "i j -> 1 1 i j")
+    c0 = c(jnp.zeros((d,), dtype=xT.dtype)) * mode[:, None]
     p0 = pT
 
     normp = jnp.linalg.norm(p0, axis=-1, keepdims=True)
@@ -656,7 +691,10 @@ def solve_hom_TR(
         precision=jax.lax.Precision.HIGHEST,
     )
 
-    a0 = aT[:, None, :] / jnp.sqrt(jnp.linalg.det(interior))[..., None]
+    root = _continuous_determinant_root(interior, c0 * dt)
+    a0 = aT[:, None, :] / root[..., None]
+    if lam is not None:
+        a0 = a0 * jnp.exp(-0.5 * lam * dt)[..., None]
 
     return x0, p0_time, m0, a0
 
@@ -665,6 +703,9 @@ def solve_hom_TR(
 class SolverConfig:
     """
     Configuration for ODE solver settings.
+
+    When supplied, ``dt0`` is a positive initial step magnitude. Each
+    integrator gives it the sign of the time interval.
     """
 
     solver: diffrax.AbstractSolver = diffrax.Tsit5()
@@ -867,7 +908,9 @@ def riccati_rhs(M, x, p, mode, c):
     grad_c = grad(c)(x)
     hess_c = hessian(c)(x)
 
-    Gpp = mode * c_val * (jnp.eye(d) / normp - jnp.outer(p, p) / normp**3)
+    Gpp = (
+        mode * c_val * (jnp.eye(d, dtype=p.dtype) / normp - jnp.outer(p, p) / normp**3)
+    )
     Gxp = mode * jnp.outer(grad_c, p) / normp
     Gxx = mode * hess_c * normp
 
@@ -1031,7 +1074,7 @@ def solve_ODE_base(
     mode : jnp.ndarray
         Hamiltonian branch sign.
     ts : jnp.ndarray, shape (Nt,)
-        Time grid.
+        Time grid whose first entry is the launch time of the supplied state.
     c : Callable
         Sound-speed function.
     lam : float, default=0.0
@@ -1054,7 +1097,7 @@ def solve_ODE_base(
     t1 = ts[-1]
 
     if solver_config is not None and solver_config.dt0 is not None:
-        dt0 = solver_config.dt0
+        dt0 = jnp.copysign(solver_config.dt0, t1 - t0)
     else:
         dt0 = ts[1] - ts[0]
 
@@ -1093,7 +1136,7 @@ def _solve_ODE_batch_t(
     terminal_only: bool,
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Shared per-beam integration for full-grid and terminal saves."""
-    del lam
+    lam = 0.0 if lam is None else lam
     d = x0.shape[-1]
     saveat = diffrax.SaveAt(t1=True) if terminal_only else None
 
@@ -1102,19 +1145,19 @@ def _solve_ODE_batch_t(
         t0 = ts_i[0]
         t1 = ts_i[-1]
         dt0 = (
-            solver_config.dt0
+            jnp.copysign(solver_config.dt0, t1 - t0)
             if solver_config is not None and solver_config.dt0 is not None
             else ts_i[1] - ts_i[0]
         )
         y0 = jnp.concatenate([x0_i.ravel(), p0_i.ravel(), M0_i.ravel(), A0_i.ravel()])
         solution = ode_solver_setup(
-            coupled_rhs,
+            coupled_rhs_absorption,
             y0,
             t0,
             t1,
             dt0,
             ts_i,
-            (pol_i, c, d),
+            (pol_i, c, d, lam),
             solver_config,
             saveat=saveat,
         )
@@ -1154,7 +1197,7 @@ def solve_ODE_batch_t(
     c : Callable
         Sound-speed function.
     lam : float, optional
-        Absorption coefficient. Currently unused by this no-absorption RHS.
+        Constant damping rate. Backward integration reverses the forward damping.
     solver_config : SolverConfig, optional
         Numerical solver configuration.
 
@@ -1196,7 +1239,8 @@ def solve_ODE_batch_t_terminal(
 ) -> Tuple[jnp.ndarray, jnp.ndarray, jnp.ndarray, jnp.ndarray]:
     """Solve per-beam intervals and save each terminal state.
 
-    The return values retain a singleton time axis.
+    Each interval uses the supplied constant damping rate ``lam``. The
+    return values retain a singleton time axis.
 
     Returns
     -------

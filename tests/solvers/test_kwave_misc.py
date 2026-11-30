@@ -230,7 +230,12 @@ def test_run_simulation_rejects_spatially_varying_alpha_power(monkeypatch):
         )
 
 
-def test_adjoint_applies_appendix_b_source_and_terminal_scalings(monkeypatch):
+@pytest.mark.parametrize(
+    "alpha_coeff", [None, np.zeros((3, 2))], ids=["default", "zero"]
+)
+def test_adjoint_applies_appendix_b_source_and_terminal_scalings(
+    monkeypatch, alpha_coeff
+):
     """The wrapper should expose the Euclidean transpose, not raw p_final."""
     solver = KWaveSolver(backend="python", smooth_p0=False)
     domain = Domain(
@@ -239,14 +244,15 @@ def test_adjoint_applies_appendix_b_source_and_terminal_scalings(monkeypatch):
         c=2.0,
         density=3.0,
         periodic=(False, False),
+        alpha_coeff=alpha_coeff,
     )
     source_mask = np.zeros(domain.N)
     source_mask[0, :] = 1
     captured = {}
 
-    def fake_run(domain_arg, ts, source, sensor, *, force_python=False):
+    def fake_run(domain_arg, ts, source, sensor, *, inverse=False):
         captured["source"] = source
-        captured["force_python"] = force_python
+        captured["inverse"] = inverse
         return {"p_final": np.full(domain_arg.N, 120.0)}
 
     monkeypatch.setattr(solver, "_run_simulation", fake_run)
@@ -264,7 +270,7 @@ def test_adjoint_applies_appendix_b_source_and_terminal_scalings(monkeypatch):
     # rho*c*dx/(4*dt) = 3*2*0.1/(4*0.01) = 15.
     np.testing.assert_allclose(captured["source"].p, 15.0 * beta)
     assert captured["source"].p_mode == "additive-no-correction"
-    assert captured["force_python"] is True
+    assert captured["inverse"] is True
     # p_final/(c^2*rho) = 120/(4*3) = 10.
     np.testing.assert_allclose(out, 10.0)
 
@@ -307,3 +313,83 @@ def test_adjoint_rejects_nonlinear_restore_max_smoothing():
             np.array([0.0, 0.01, 0.02]),
             data_layout="ns_nt",
         )
+
+
+@pytest.mark.parametrize(
+    "sensor_count", [1, 2, 3], ids=["single", "rectangular", "square"]
+)
+def test_cpp_forward_preserves_requested_time_and_sensor_axes(
+    sensor_count, monkeypatch
+):
+    domain = Domain(N=(8, 8), dx=(0.01, 0.01), c=1.0, periodic=(False, False))
+    pressure = np.arange(64.0).reshape(domain.N)
+    mask = np.zeros(domain.N, dtype=bool)
+    for point in [(0, 2), (1, 1), (2, 0)][:sensor_count]:
+        mask[point] = True
+    times = np.arange(3, dtype=np.float32) * np.float32(2e-8)
+    solver = KWaveSolver(backend="cpp")
+    requested_grid = solver._create_kgrid(domain, times)
+
+    def cpp_trace(grid, medium, source, sensor, **kwargs):
+        expected_steps = len(times) + int(sensor_count == len(times))
+        assert grid.Nt == expected_steps
+        assert grid.dt == requested_grid.dt
+        values = source.p0.ravel(order="F")[sensor.mask.ravel(order="F")]
+        return {"p": (np.arange(grid.Nt)[:, None] + values).squeeze()}
+
+    monkeypatch.setattr(
+        kwave_solver_module, "_configure_cpp_binary_kwargs", lambda kwargs: None
+    )
+    monkeypatch.setattr(kwave_solver_module, "kspaceFirstOrder", cpp_trace)
+
+    result = solver.forward(pressure, domain, mask, times)
+
+    assert result.shape == (len(times), sensor_count)
+    np.testing.assert_array_equal(
+        result, np.arange(len(times))[:, None] + pressure[mask]
+    )
+
+
+@pytest.mark.parametrize("operation", ["time_reversal", "adjoint"])
+@pytest.mark.parametrize(("sample_count", "data_layout"), [(5, "nt_ns"), (9, "ns_nt")])
+def test_inverse_rejects_mismatched_time_samples(
+    operation, sample_count, data_layout, monkeypatch
+):
+    solver = KWaveSolver()
+    domain = Domain(N=(8, 8), dx=(1.0, 1.0), c=1.0, periodic=(False, False))
+    mask = np.zeros(domain.N)
+    mask[0, :2] = 1
+    data = np.zeros((sample_count, 2))
+    if data_layout == "ns_nt":
+        data = data.T
+
+    def unexpected_simulation(*args, **kwargs):
+        pytest.fail("Mismatched time samples reached k-Wave.")
+
+    monkeypatch.setattr(solver, "_run_simulation", unexpected_simulation)
+    with pytest.raises(ValueError, match="time samples"):
+        getattr(solver, operation)(
+            data, domain, mask, mask, np.arange(7.0), data_layout=data_layout
+        )
+
+
+@pytest.mark.parametrize("alpha_coeff", [0.5, np.eye(8)], ids=["scalar", "spatial"])
+def test_adjoint_rejects_nonzero_absorption(alpha_coeff, monkeypatch):
+    solver = KWaveSolver()
+    domain = Domain(
+        N=(8, 8),
+        dx=(1.0, 1.0),
+        c=1.0,
+        periodic=(False, False),
+        alpha_coeff=alpha_coeff,
+        alpha_power=1.5,
+    )
+    mask = np.zeros(domain.N)
+    mask[0, :2] = 1
+
+    def unexpected_simulation(*args, **kwargs):
+        pytest.fail("A lossy adjoint input reached k-Wave.")
+
+    monkeypatch.setattr(solver, "_run_simulation", unexpected_simulation)
+    with pytest.raises(NotImplementedError, match="lossless"):
+        solver.adjoint(np.zeros((2, 7)), domain, mask, mask, np.arange(7.0))

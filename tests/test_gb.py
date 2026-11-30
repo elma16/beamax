@@ -371,6 +371,47 @@ def test_amplitude_is_linear():
     assert jnp.allclose(gb_num * scale_factor, gb_num_rescale, atol=1e-16)
 
 
+def test_real_time_reversal_has_linear_derivative_at_zero_amplitude():
+    x0 = jnp.zeros((1, 1))
+    p0 = jnp.ones_like(x0)
+    m0 = 1j * jnp.ones((1, 1, 1))
+    times = jnp.zeros((1, 1))
+    sensors = jnp.array([[[0.0], [0.5]]])
+    unit = jnp.ones(1)
+    periodic = jnp.array([False])
+
+    def trajectory(x, p, matrix, amplitude, *unused_args):
+        return x[:, None], p[:, None], matrix[:, None], amplitude[:, None, None]
+
+    def field(coeff):
+        a0 = (coeff[0] + 1j * coeff[1])[None]
+        result = core.compute_gaussian_beam_real_TR(
+            x0,
+            p0,
+            m0,
+            a0,
+            unit,
+            unit,
+            c,
+            0.0,
+            times,
+            sensors,
+            unit,
+            periodic,
+            trajectory,
+        )
+        assert result.shape == (1, 1, 2, 1)
+        return result[0, 0, :, 0]
+
+    delta = sensors[0, :, 0]
+    expected = (
+        2
+        * jnp.exp(-(delta**2) / 2)[:, None]
+        * jnp.stack([jnp.cos(delta), -jnp.sin(delta)], axis=1)
+    )
+    assert jnp.allclose(jax.jacrev(field)(jnp.zeros(2)), expected, atol=1e-12)
+
+
 def test_hom_general_solver():
     """
     Test that for a non-diagonal M0, the general solver agrees with the analyical solution.
@@ -764,3 +805,256 @@ def test_solver_config_dt0_override(monkeypatch):
     assert observed_dt0 == [pytest.approx(1e-4)]
     assert xt.shape == (b, len(ts), d)
     assert jnp.all(jnp.isfinite(xt))
+
+
+@pytest.mark.parametrize("shape", [(6, 2), (2, 3, 2)])
+@pytest.mark.parametrize(
+    ("derivative", "argnum"),
+    [(gb_utils.Gx, 0), (gb_utils.Gp, 1)],
+    ids=["position", "momentum"],
+)
+def test_hamiltonian_derivatives_with_batch_axes(shape, derivative, argnum):
+    x = jnp.arange(12.0).reshape(shape)
+    p = x + 1
+    mode = jnp.array([1, -1, 1, -1, 1, -1]).reshape(shape[:-1])
+
+    def speed(position):
+        return 1 + jnp.sum(position**2, axis=-1)
+
+    def hamiltonian(position, momentum, branch):
+        return gb_utils.G(position, momentum, branch, speed)
+
+    single_derivative = jax.grad(hamiltonian, argnums=argnum)
+    expected = jax.vmap(single_derivative)(
+        x.reshape((-1, 2)), p.reshape((-1, 2)), mode.reshape(-1)
+    ).reshape(shape)
+
+    actual = derivative(x, p, mode, speed)
+    assert actual.shape == shape
+    assert jnp.allclose(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "solver", [gb_solvers.solve_hom_diag, gb_solvers.solve_hom_general]
+)
+def test_homogeneous_forward_uses_first_time_as_launch(solver):
+    x = jnp.array([[0.2, 0.1]])
+    p = jnp.array([[1.0, 0.0]])
+    m = 1j * jnp.eye(2)[None]
+    a = jnp.array([1.0 + 0.5j])
+    mode = jnp.ones(1)
+    times = jnp.array([4.0, 4.25, 4.5])
+
+    actual = solver(x, p, m, a, mode, times, c)
+    expected = solver(x, p, m, a, mode, times - times[0], c)
+
+    for state, shifted, relative in zip((x, p, m, a[:, None]), actual, expected):
+        assert jnp.allclose(shifted[:, 0], state, atol=1e-12)
+        assert jnp.allclose(shifted, relative, atol=1e-12)
+
+
+def test_homogeneous_inverse_shared_grid_can_match_beam_count():
+    x = jnp.zeros((3, 1))
+    p = jnp.ones_like(x)
+    m = 1j * jnp.ones((3, 1, 1))
+    a = jnp.ones(3) + 0j
+    mode = jnp.array([1, -1, 1])
+    times = jnp.array([4.0, 4.5, 5.0])
+
+    paths, *_ = gb_solvers.solve_hom_TR(x, p, m, a, mode, times, c)
+
+    assert paths.shape == (3, 3, 1)
+    assert jnp.allclose(paths[..., 0], mode[:, None] * (times - times[0]))
+
+
+def test_numerical_backward_shared_grid_uses_signed_step():
+    x = jnp.zeros((2, 1))
+    p = jnp.ones_like(x)
+    m = 1j * jnp.ones((2, 1, 1))
+    a = jnp.ones(2) + 0j
+    mode = jnp.array([1, -1])
+    times = jnp.array([5.0, 4.5, 4.0])
+    config = gb_solvers.SolverConfig(dt0=0.1)
+
+    paths, *_ = gb_solvers.solve_ODE_base(x, p, m, a, mode, times, c, 0.0, config)
+
+    assert jnp.allclose(paths[..., 0], mode[:, None] * (times - times[0]))
+
+
+@pytest.mark.parametrize(
+    ("solver", "saved_times"),
+    [
+        (gb_solvers.solve_ODE_batch_t, slice(None)),
+        (gb_solvers.solve_ODE_batch_t_terminal, slice(-1, None)),
+    ],
+)
+def test_numerical_mixed_intervals_use_signed_steps(solver, saved_times):
+    x = jnp.zeros((3, 1))
+    p = jnp.ones_like(x)
+    m = 1j * jnp.ones((3, 1, 1))
+    a = jnp.ones(3) + 0j
+    mode = jnp.ones(3)
+    times = jnp.array([[4, 4.5, 5], [5, 4.5, 4], [4, 4, 4]], dtype=jnp.float64)
+    config = gb_solvers.SolverConfig(dt0=0.1)
+
+    expected = gb_solvers.solve_hom_TR(x, p, m, a, mode, times, c)
+    actual = solver(x, p, m, a, mode, times, c, 0.0, config)
+
+    for state, reference in zip(actual, expected):
+        assert state.shape == reference[:, saved_times].shape
+        assert jnp.allclose(state, reference[:, saved_times], atol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "solver", [gb_solvers.solve_hom_diag, gb_solvers.solve_hom_general]
+)
+def test_homogeneous_absorption_matches_numerical_transport(solver):
+    x = jnp.array([[0.0, 0.1], [0.2, 0.3]])
+    p = jnp.eye(2)
+    m = jnp.broadcast_to(1j * jnp.eye(2), (2, 2, 2))
+    a = jnp.array([1.0 + 0.5j, 0.3 - 0.7j])
+    mode = jnp.array([1, -1])
+    times = jnp.array([4.0, 4.08, 4.16])
+    lam = 0.8
+    args = (x, p, m, a, mode, times, c)
+
+    lossless = solver(*args)
+    damped = solver(*args, lam=lam)
+    factor = jnp.exp(-0.5 * lam * (times - times[0]))[None, :, None]
+
+    for actual, reference in zip(damped[:3], lossless[:3]):
+        assert jnp.array_equal(actual, reference)
+    assert jnp.allclose(damped[-1], lossless[-1] * factor, rtol=1e-12, atol=1e-12)
+
+    numerical = gb_solvers.solve_ODE_base(*args, lam, gb_solvers.SolverConfig())
+    assert jnp.allclose(damped[-1], numerical[-1], rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize(
+    ("solver", "saved_times"),
+    [
+        (gb_solvers.solve_hom_TR, slice(None)),
+        (gb_solvers.solve_ODE_batch_t, slice(None)),
+        (gb_solvers.solve_ODE_batch_t_terminal, slice(-1, None)),
+    ],
+)
+def test_beam_intervals_integrate_constant_absorption(solver, saved_times):
+    x = jnp.zeros((3, 1))
+    p = jnp.ones_like(x)
+    m = 1j * jnp.ones((3, 1, 1))
+    a = jnp.array([1.0 + 0.5j, 0.3 - 0.7j, 0.6 + 0.4j])
+    mode = jnp.array([1, -1, 1])
+    times = jnp.array([[4, 4.5, 5], [5, 4.5, 4], [4, 4, 4]], dtype=jnp.float64)
+    lam = 0.7
+
+    amplitudes = solver(x, p, m, a, mode, times, c, lam)[-1]
+
+    elapsed = times - times[:, :1]
+    expected = a[:, None, None] * jnp.exp(-0.5 * lam * elapsed)[..., None]
+    assert amplitudes.shape == expected[:, saved_times].shape
+    assert jnp.allclose(amplitudes, expected[:, saved_times], rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize(
+    "solver",
+    [gb_solvers.solve_hom_diag, gb_solvers.solve_hom_general, gb_solvers.solve_hom_TR],
+)
+def test_focusing_homogeneous_amplitude_and_derivative(dtype, solver):
+    x = jnp.zeros((2, 3), dtype=dtype)
+    p = jnp.array([[1, 0, 0], [1, 0, 0]], dtype=dtype)
+    mode = jnp.array([1, -1], dtype=dtype)
+    amplitude = jnp.ones(2, dtype=dtype) + 0j
+    times = jnp.linspace(4, 5, 5, dtype=dtype)
+    elapsed = times - times[0]
+    lam = 0.4
+
+    def exact(focus):
+        transverse = -focus * mode + 1j
+        factor = 1 + mode[:, None] * elapsed * transverse[:, None]
+        # For two identical transverse factors, the continued root is the factor itself.
+        return jnp.exp(-0.5 * lam * elapsed) / factor
+
+    def solve(focus):
+        transverse = -focus * mode + 1j
+        diagonal = jnp.stack(
+            [1j * jnp.ones_like(mode), transverse, transverse], axis=-1
+        )
+        hessian = jax.vmap(jnp.diag)(diagonal)
+        return solver(x, p, hessian, amplitude, mode, times, c, lam)[-1][..., 0]
+
+    focus = jnp.asarray(2, dtype=dtype)
+    tangent = jnp.ones_like(focus)
+    expected, expected_slope = jax.jvp(exact, (focus,), (tangent,))
+    actual, slope = jax.jvp(solve, (focus,), (tangent,))
+
+    assert actual.dtype == expected.dtype
+    assert jnp.allclose(actual, expected, rtol=2e-6, atol=2e-6)
+    assert jnp.allclose(slope, expected_slope, rtol=2e-6, atol=2e-6)
+
+
+def test_general_spreading_phase_with_three_transverse_factors():
+    x = jnp.zeros((1, 4))
+    p = jnp.array([[1.0, 0.0, 0.0, 0.0]])
+    amplitude = jnp.ones(1) + 0j
+    mode = jnp.ones(1)
+    times = jnp.array([4.0, 5.0])
+
+    def terminal(focus):
+        curvature = -focus + 1j
+        hessian = jnp.diag(jnp.stack([1j, curvature, curvature, curvature]))[None]
+        return gb_solvers.solve_hom_general(x, p, hessian, amplitude, mode, times, c)[
+            -1
+        ][0, -1, 0]
+
+    def exact(focus):
+        return jnp.sqrt(1 - focus + 1j) ** -3
+
+    focus = jnp.asarray(2.0)
+    tangent = jnp.ones_like(focus)
+    expected, expected_slope = jax.jvp(exact, (focus,), (tangent,))
+    actual, slope = jax.jvp(terminal, (focus,), (tangent,))
+    assert jnp.allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    assert jnp.allclose(slope, expected_slope, rtol=1e-12, atol=1e-12)
+
+
+def test_focused_numerical_beam_preserves_float32_state():
+    x = jnp.zeros((1, 3), dtype=jnp.float32)
+    p = jnp.array([[1, 0, 0]], dtype=jnp.float32)
+    m = jnp.diag(jnp.array([1j, -2 + 1j, -2 + 1j], dtype=jnp.complex64))[None]
+    a = jnp.ones(1, dtype=jnp.complex64)
+    mode = jnp.ones(1, dtype=jnp.float32)
+    times = jnp.linspace(4, 5, 5, dtype=jnp.float32)
+    elapsed = times - times[0]
+    lam = 0.4
+    config = gb_solvers.SolverConfig(dt0=0.01, rtol=2e-7, atol=2e-8)
+
+    _, _, hessian, amplitude = gb_solvers.solve_ODE_base(
+        x, p, m, a, mode, times, c, lam, config
+    )
+    expected = jnp.exp(-0.5 * lam * elapsed) / (1 + elapsed * (-2 + 1j))
+
+    assert hessian.dtype == amplitude.dtype == jnp.complex64
+    assert jnp.allclose(amplitude[0, :, 0], expected, rtol=1e-5, atol=2e-6)
+
+
+def test_real_beam_accepts_float64_sensors_with_float32_state():
+    dtype = jnp.float32
+    x = jnp.zeros((1, 3), dtype=dtype)
+    p = jnp.array([[1, 0, 0]], dtype=dtype)
+    m = 1j * jnp.eye(3, dtype=dtype)[None]
+    a = jnp.ones(1, dtype=jnp.complex64)
+    mode = jnp.ones(1, dtype=dtype)
+    omega = jnp.ones(1, dtype=jnp.float64)
+    times = jnp.linspace(0, 1, 3, dtype=dtype)
+    sensors = jnp.array([[0.01, 0, 0.5]], dtype=jnp.float64)
+    domain_size = jnp.ones(3, dtype=dtype)
+    periodic = jnp.zeros(3, dtype=bool)
+    args = (x, p, m, a, omega, mode, c, 0.0, times, sensors, domain_size, periodic)
+
+    actual = core.compute_gaussian_beam_real(*args, gb_solvers.solve_hom_diag)
+    complex_field = core.compute_gaussian_beam(*args, gb_solvers.solve_hom_diag)
+    expected = 2 * jnp.sum(complex_field.real, axis=-1)
+
+    assert actual.dtype == expected.dtype == jnp.float64
+    assert jnp.allclose(actual, expected, rtol=2e-6, atol=2e-6)

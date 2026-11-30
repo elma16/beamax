@@ -10,8 +10,10 @@ import pytest
 from beamax.gb import core, gb_solvers
 from beamax.gb.pallas_config import PallasConfig
 from beamax.gb.pallas_kernels import (
+    _complex_square_root,
     sum_gaussian_beam_real_hom_diag_3d_pallas,
 )
+from beamax.solvers.msgb_solvers.forward_solver_utils import compute_forward_result
 
 
 jax.config.update("jax_enable_x64", True)
@@ -87,14 +89,33 @@ def _trajectory_oracle(*args):
     )
 
 
-def test_fused_explicit_kernel_matches_solve_hom_diag_oracle_with_padding():
-    args = _initial_parameter_case(num_beams=3, num_times=3, num_sensors=5)
+def test_fused_zero_amplitude_has_linear_jvp_and_vjp():
+    args = _initial_parameter_case(num_beams=1, num_times=2, num_sensors=2)
+    config = PallasConfig(sensor_block_size=4, gpu_time_block_size=2)
+
+    def field(coeff):
+        amplitude = (coeff[0] + 1j * coeff[1])[None]
+        return sum_gaussian_beam_real_hom_diag_3d_pallas(
+            *args[:3], amplitude, *args[4:], config=config, interpret=True
+        )
+
+    basis = jnp.eye(2, dtype=jnp.float32)
+    expected = jnp.stack([field(direction) for direction in basis], axis=-1)
+    zero = jnp.zeros(2, dtype=jnp.float32)
+    np.testing.assert_allclose(jax.jacfwd(field)(zero), expected, rtol=2e-5, atol=2e-6)
+    np.testing.assert_allclose(jax.jacrev(field)(zero), expected, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("launch_time", [0.0, 4.0])
+def test_fused_explicit_kernel_matches_solve_hom_diag_oracle_with_padding(launch_time):
+    args = list(_initial_parameter_case(num_beams=3, num_times=3, num_sensors=5))
+    args[7] = args[7] + launch_time
     config = PallasConfig(sensor_block_size=4, gpu_time_block_size=2)
 
     actual = sum_gaussian_beam_real_hom_diag_3d_pallas(
         *args, config=config, interpret=True
     )
-    expected = _trajectory_oracle(*args)
+    expected = _trajectory_oracle(*args[:7], args[7] - args[7][0], *args[8:])
 
     assert actual.shape == (3, 5)
     np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-6)
@@ -140,6 +161,7 @@ def test_fused_kernel_accumulates_batches_into_one_padded_carry():
 
 def test_fused_kernel_jvp_and_vjp_use_the_portable_physical_oracle():
     args = list(_initial_parameter_case(num_beams=2, num_times=3, num_sensors=4))
+    args[7] = args[7] + 4.0
     args[-1] = jnp.zeros((3,), dtype=bool)
     x0 = args[0]
     rest = args[1:]
@@ -172,6 +194,104 @@ def test_fused_kernel_jvp_and_vjp_use_the_portable_physical_oracle():
         reference_pullback(cotangent)[0],
         rtol=2e-5,
         atol=2e-6,
+    )
+
+
+def test_fused_absorption_damps_only_new_field_and_differentiates():
+    args = list(_initial_parameter_case())
+    args[7] = args[7] + 4.0
+    times = args[7] - args[7][0]
+    lossless = _trajectory_oracle(*args)
+    carry = jnp.full(lossless.shape, 0.4, dtype=jnp.float32)
+    config = PallasConfig(sensor_block_size=4, gpu_time_block_size=2)
+    lam = jnp.float32(0.75)
+
+    def evaluate(rate):
+        return sum_gaussian_beam_real_hom_diag_3d_pallas(
+            *args, lam=rate, config=config, initial_field=carry, interpret=True
+        )
+
+    damped = lossless * jnp.exp(-0.5 * lam * times)[:, None]
+    expected_slope = -0.5 * times[:, None] * damped
+    value, slope = jax.jvp(evaluate, (lam,), (jnp.ones_like(lam),))
+    gradient = jax.grad(lambda rate: jnp.sum(evaluate(rate)))(lam)
+
+    np.testing.assert_allclose(value, carry + damped, rtol=2e-5, atol=2e-6)
+    np.testing.assert_allclose(slope, expected_slope, rtol=2e-5, atol=2e-6)
+    np.testing.assert_allclose(gradient, jnp.sum(expected_slope), rtol=2e-5, atol=2e-6)
+
+
+def test_fused_forward_aggregation_applies_absorption_across_batches():
+    args = _initial_parameter_case(num_beams=4)
+    x, p, m, a, omega, mode, c0, times, sensors, domain_size, periodic = args
+    params = tuple(
+        value.reshape((2, 2) + value.shape[1:]) for value in (p, m, x, omega, a, mode)
+    )
+    lam = 0.75
+
+    actual = compute_forward_result(
+        params=params,
+        c=lambda unused_position: c0,
+        lam=lam,
+        ts=times,
+        ode_solver=gb_solvers.solve_hom_diag,
+        sensors=sensors,
+        domain_size=domain_size,
+        periodic=periodic,
+        aggregate_method="pallas_fused_hom_diag_3d",
+        pallas_config=PallasConfig(sensor_block_size=4, gpu_time_block_size=2),
+    )
+
+    expected = _trajectory_oracle(*args) * jnp.exp(-0.5 * lam * times)[:, None]
+    np.testing.assert_allclose(actual, expected, rtol=2e-5, atol=2e-6)
+
+
+def test_spreading_root_preserves_small_components_near_real_axis():
+    real = jnp.array([1, -1], dtype=jnp.float32)
+    imag = jnp.array([1e-5, -1e-5], dtype=jnp.float32)
+
+    root_real, root_imag = jax.jit(_complex_square_root)(real, imag)
+    expected = np.sqrt(np.asarray(real + 1j * imag))
+
+    np.testing.assert_allclose(root_real, expected.real, rtol=1e-6, atol=1e-12)
+    np.testing.assert_allclose(root_imag, expected.imag, rtol=1e-6, atol=1e-12)
+
+
+@pytest.mark.parametrize("mode_sign", [1.0, -1.0])
+def test_fused_double_focus_preserves_amplitude_and_derivative(mode_sign):
+    unit = jnp.ones(1, dtype=jnp.float32)
+    p = jnp.array([[1, 0, 0]], dtype=jnp.float32)
+    transverse = -2 * mode_sign + 1j
+    m = jnp.diag(jnp.array([1j, transverse, transverse], dtype=jnp.complex64))[None]
+    times = jnp.array([4, 4.5, 5], dtype=jnp.float32)
+    carry = jnp.ones((3, 1), dtype=jnp.float32)
+    config = PallasConfig(sensor_block_size=4, gpu_time_block_size=2)
+
+    def terminal(coeff):
+        a = (coeff[0] + 1j * coeff[1])[None]
+        return sum_gaussian_beam_real_hom_diag_3d_pallas(
+            jnp.zeros_like(p),
+            p,
+            m,
+            a,
+            unit,
+            mode_sign * unit,
+            unit[0],
+            times,
+            mode_sign * p,
+            jnp.ones(3, dtype=jnp.float32),
+            jnp.zeros(3, dtype=bool),
+            lam=0.4,
+            config=config,
+            initial_field=carry,
+            interpret=True,
+        )[-1, 0]
+
+    expected_slope = jnp.array([-1, mode_sign], dtype=jnp.float32) * jnp.exp(-0.2)
+    coeff = jnp.array([1, 0.5], dtype=jnp.float32)
+    np.testing.assert_allclose(terminal(coeff), 1 + expected_slope @ coeff, atol=2e-6)
+    np.testing.assert_allclose(
+        jax.grad(terminal)(jnp.zeros_like(coeff)), expected_slope, atol=2e-6
     )
 
 

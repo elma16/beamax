@@ -235,6 +235,7 @@ def sum_gaussian_beam_real_pallas(
     Notes
     -----
     Reduction order differs from vectorized ``jnp.sum``.
+    The real and imaginary amplitude components enter the kernel separately.
     """
     pl = _load_pallas()
 
@@ -314,15 +315,8 @@ def sum_gaussian_beam_real_pallas(
     Mr = jnp.real(Mt).astype(real_dtype)
     Mi = jnp.imag(Mt).astype(real_dtype)
     At_flat = At[..., 0] if At.ndim == 3 else At
-    amplitude = (2.0 * jnp.abs(At_flat)).astype(real_dtype)
-    at_real = jnp.real(At_flat)
-    at_imag = jnp.imag(At_flat)
-    angle_real = jnp.where(
-        (at_real == 0) & (at_imag == 0),
-        jnp.asarray(1e-12, dtype=at_real.dtype),
-        at_real,
-    )
-    angle = jnp.arctan2(at_imag, angle_real).astype(real_dtype)
+    amplitude_real = (2.0 * jnp.real(At_flat)).astype(real_dtype)
+    amplitude_imag = (2.0 * jnp.imag(At_flat)).astype(real_dtype)
     omega0 = omega0.astype(real_dtype)
     sensors = sensors.astype(real_dtype)
     domain_size = domain_size.astype(real_dtype)
@@ -385,8 +379,8 @@ def sum_gaussian_beam_real_pallas(
             pt = pad_beams(pt)
             Mr = pad_beams(Mr)
             Mi = pad_beams(Mi)
-            amplitude = pad_beams(amplitude)
-            angle = pad_beams(angle)
+            amplitude_real = pad_beams(amplitude_real)
+            amplitude_imag = pad_beams(amplitude_imag)
             omega0 = pad_beams(omega0)
 
             def tpu_beam_sensor_kernel(
@@ -394,8 +388,8 @@ def sum_gaussian_beam_real_pallas(
                 pt_ref,
                 Mr_ref,
                 Mi_ref,
-                amplitude_ref,
-                angle_ref,
+                amplitude_real_ref,
+                amplitude_imag_ref,
                 omega_ref,
                 sensors_ref,
                 domain_ref,
@@ -436,15 +430,11 @@ def sum_gaussian_beam_real_pallas(
                 )
 
                 omega = omega_ref[:, 0][:, None]
-                phase = (
-                    omega * (phase_linear + phase_quadratic)
-                    + angle_ref[0, :, 0][:, None]
-                )
+                phase = omega * (phase_linear + phase_quadratic)
                 contribution = (
-                    amplitude_ref[0, :, 0][:, None]
-                    * jnp.cos(phase)
-                    * jnp.exp(-omega * decay_quadratic)
-                )
+                    amplitude_real_ref[0, :, 0][:, None] * jnp.cos(phase)
+                    - amplitude_imag_ref[0, :, 0][:, None] * jnp.sin(phase)
+                ) * jnp.exp(-omega * decay_quadratic)
                 partial_sum = jnp.sum(contribution, axis=0)
 
                 @pl.when(pl.program_id(2) == 0)
@@ -529,8 +519,8 @@ def sum_gaussian_beam_real_pallas(
                 pt,
                 Mr,
                 Mi,
-                amplitude,
-                angle,
+                amplitude_real,
+                amplitude_imag,
                 omega0,
                 sensors,
                 domain_size,
@@ -546,8 +536,8 @@ def sum_gaussian_beam_real_pallas(
                     jnp.swapaxes(Mi, 0, 1).reshape(
                         (num_times, padded_beams, ndim * ndim)
                     ),
-                    jnp.swapaxes(amplitude, 0, 1)[..., None],
-                    jnp.swapaxes(angle, 0, 1)[..., None],
+                    jnp.swapaxes(amplitude_real, 0, 1)[..., None],
+                    jnp.swapaxes(amplitude_imag, 0, 1)[..., None],
                     omega0[:, None],
                     jnp.swapaxes(sensors, 0, 1),
                     domain_size,
@@ -582,8 +572,8 @@ def sum_gaussian_beam_real_pallas(
             pt = pad_beams_and_times(pt)
             Mr = pad_beams_and_times(Mr)
             Mi = pad_beams_and_times(Mi)
-            amplitude = pad_beams_and_times(amplitude)
-            angle = pad_beams_and_times(angle)
+            amplitude_real = pad_beams_and_times(amplitude_real)
+            amplitude_imag = pad_beams_and_times(amplitude_imag)
             omega0 = jnp.pad(omega0, ((0, beam_padding),))
             if not initial_field_was_none:
                 initial_field = jnp.pad(initial_field, ((0, time_padding), (0, 0)))
@@ -593,8 +583,8 @@ def sum_gaussian_beam_real_pallas(
                 pt_ref,
                 Mr_ref,
                 Mi_ref,
-                amplitude_ref,
-                angle_ref,
+                amplitude_real_ref,
+                amplitude_imag_ref,
                 omega_ref,
                 sensors_ref,
                 domain_ref,
@@ -636,15 +626,11 @@ def sum_gaussian_beam_real_pallas(
                 )
 
                 omega = omega_ref[:, 0, 0][:, None, None]
-                phase = (
-                    omega * (phase_linear + phase_quadratic)
-                    + angle_ref[:, :, 0][:, :, None]
-                )
+                phase = omega * (phase_linear + phase_quadratic)
                 contribution = (
-                    amplitude_ref[:, :, 0][:, :, None]
-                    * jnp.cos(phase)
-                    * jnp.exp(-omega * decay_quadratic)
-                )
+                    amplitude_real_ref[:, :, 0][:, :, None] * jnp.cos(phase)
+                    - amplitude_imag_ref[:, :, 0][:, :, None] * jnp.sin(phase)
+                ) * jnp.exp(-omega * decay_quadratic)
                 partial_sum = jnp.sum(contribution, axis=0)
 
                 @pl.when(pl.program_id(2) == 0)
@@ -732,8 +718,8 @@ def sum_gaussian_beam_real_pallas(
                 pt,
                 Mr,
                 Mi,
-                amplitude,
-                angle,
+                amplitude_real,
+                amplitude_imag,
                 omega0,
                 sensors,
                 domain_size,
@@ -745,8 +731,8 @@ def sum_gaussian_beam_real_pallas(
                     pt,
                     Mr.reshape((padded_beams, padded_times, ndim * ndim)),
                     Mi.reshape((padded_beams, padded_times, ndim * ndim)),
-                    amplitude[..., None],
-                    angle[..., None],
+                    amplitude_real[..., None],
+                    amplitude_imag[..., None],
                     omega0[:, None, None],
                     jnp.swapaxes(sensors, 0, 1),
                     domain_size,
@@ -763,8 +749,8 @@ def sum_gaussian_beam_real_pallas(
             pt_ref,
             Mr_ref,
             Mi_ref,
-            amplitude_ref,
-            angle_ref,
+            amplitude_real_ref,
+            amplitude_imag_ref,
             omega_ref,
             sensors_ref,
             domain_ref,
@@ -802,14 +788,11 @@ def sum_gaussian_beam_real_pallas(
                 )
 
                 omega = omega_ref[beam_idx]
-                phase = (
-                    omega * (phase_linear + phase_quadratic) + angle_ref[beam_idx, 0]
-                )
+                phase = omega * (phase_linear + phase_quadratic)
                 contribution = (
-                    amplitude_ref[beam_idx, 0]
-                    * jnp.cos(phase)
-                    * jnp.exp(-omega * decay_quadratic)
-                )
+                    amplitude_real_ref[beam_idx, 0] * jnp.cos(phase)
+                    - amplitude_imag_ref[beam_idx, 0] * jnp.sin(phase)
+                ) * jnp.exp(-omega * decay_quadratic)
                 return accumulator + contribution
 
             zero = jnp.zeros((sensor_block_size,), dtype=real_dtype)
@@ -820,8 +803,8 @@ def sum_gaussian_beam_real_pallas(
             pt_ref,
             Mr_ref,
             Mi_ref,
-            amplitude_ref,
-            angle_ref,
+            amplitude_real_ref,
+            amplitude_imag_ref,
             omega_ref,
             sensors_ref,
             domain_ref,
@@ -833,8 +816,8 @@ def sum_gaussian_beam_real_pallas(
                 pt_ref,
                 Mr_ref,
                 Mi_ref,
-                amplitude_ref,
-                angle_ref,
+                amplitude_real_ref,
+                amplitude_imag_ref,
                 omega_ref,
                 sensors_ref,
                 domain_ref,
@@ -846,8 +829,8 @@ def sum_gaussian_beam_real_pallas(
             pt_ref,
             Mr_ref,
             Mi_ref,
-            amplitude_ref,
-            angle_ref,
+            amplitude_real_ref,
+            amplitude_imag_ref,
             omega_ref,
             sensors_ref,
             domain_ref,
@@ -860,8 +843,8 @@ def sum_gaussian_beam_real_pallas(
                 pt_ref,
                 Mr_ref,
                 Mi_ref,
-                amplitude_ref,
-                angle_ref,
+                amplitude_real_ref,
+                amplitude_imag_ref,
                 omega_ref,
                 sensors_ref,
                 domain_ref,
@@ -956,8 +939,8 @@ def sum_gaussian_beam_real_pallas(
         pt,
         Mr,
         Mi,
-        amplitude,
-        angle,
+        amplitude_real,
+        amplitude_imag,
         omega0,
         sensors,
         domain_size,
@@ -986,8 +969,13 @@ def _complex_divide(ar, ai, br, bi):
 def _complex_square_root(real, imag):
     """Principal complex square root using Pallas-supported real primitives."""
     magnitude = jnp.sqrt(real * real + imag * imag)
-    root_real = jnp.sqrt(jnp.maximum(0.5 * (magnitude + real), 0.0))
-    root_imag_abs = jnp.sqrt(jnp.maximum(0.5 * (magnitude - real), 0.0))
+    large_component = jnp.sqrt(0.5 * (magnitude + jnp.abs(real)))
+    # Twice the product of the root components equals the input imaginary part.
+    small_component = jnp.abs(imag) / jnp.where(
+        large_component == 0, 1.0, 2.0 * large_component
+    )
+    root_real = jnp.where(real >= 0, large_component, small_component)
+    root_imag_abs = jnp.where(real >= 0, small_component, large_component)
     root_imag = jnp.where(imag < 0.0, -root_imag_abs, root_imag_abs)
     return root_real, root_imag
 
@@ -1079,7 +1067,7 @@ def _sum_gaussian_beam_real_hom_diag_3d_reference(
     a0_imag,
     omega0,
     mode,
-    c0,
+    medium,
     ts,
     sensors,
     domain_size,
@@ -1104,7 +1092,8 @@ def _sum_gaussian_beam_real_hom_diag_3d_reference(
         a0,
         mode,
         ts,
-        lambda unused_position: c0,
+        lambda unused_position: medium[0],
+        lam=medium[1],
     )
     wrapped_axes = []
     for axis in range(3):
@@ -1125,11 +1114,6 @@ def _sum_gaussian_beam_real_hom_diag_3d_reference(
     matrix_real = jnp.real(Mt).astype(trajectory_dtype)
     matrix_imag = jnp.imag(Mt).astype(trajectory_dtype)
     At_flat = At_flat.astype(jnp.complex64)
-    angle_real = jnp.where(
-        (jnp.real(At_flat) == 0) & (jnp.imag(At_flat) == 0),
-        jnp.asarray(1e-12, dtype=At_flat.real.dtype),
-        jnp.real(At_flat),
-    )
     from beamax.gb.core import _sum_gaussian_beam_real_components_xla
 
     return _sum_gaussian_beam_real_components_xla(
@@ -1137,8 +1121,8 @@ def _sum_gaussian_beam_real_hom_diag_3d_reference(
         pt,
         matrix_real,
         matrix_imag,
-        (2.0 * jnp.abs(At_flat)).astype(trajectory_dtype),
-        jnp.arctan2(jnp.imag(At_flat), angle_real).astype(trajectory_dtype),
+        (2.0 * jnp.real(At_flat)).astype(trajectory_dtype),
+        (2.0 * jnp.imag(At_flat)).astype(trajectory_dtype),
         omega0,
         sensors,
         domain_size,
@@ -1162,6 +1146,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
     domain_size: jax.Array,
     periodic: jax.Array,
     *,
+    lam: float | jax.Array | None = None,
     config: PallasConfig | None = None,
     initial_field: jax.Array | None = None,
     return_padded: bool = False,
@@ -1170,7 +1155,9 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
     """Fuse homogeneous 3D propagation and real sensor accumulation.
 
     The primal evaluates ``solve_hom_diag`` within each output tile instead of
-    materializing trajectories. Differentiation uses portable XLA.
+    materializing trajectories. The initial state is defined at ``ts[0]``.
+    A scalar ``lam`` supplies constant amplitude damping. Differentiation
+    uses portable XLA.
     """
     pl = _load_pallas()
 
@@ -1237,7 +1224,11 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
     sensor_block_size = config.sensor_block_size
     padded_times = math.ceil(num_times / time_block_size) * time_block_size
     padded_sensors = math.ceil(num_sensors / sensor_block_size) * sensor_block_size
-    ts = jnp.pad(ts, ((0, padded_times - num_times),))
+    ts = jnp.pad(ts - ts[0], ((0, padded_times - num_times),))
+    damping_rate = jnp.asarray(0.0 if lam is None else lam, dtype=c0.dtype)
+    if damping_rate.ndim != 0:
+        raise ValueError(f"lam must be a scalar; got shape {damping_rate.shape}.")
+    medium = jnp.stack([c0, damping_rate])
     sensors = jnp.pad(sensors, ((0, padded_sensors - num_sensors), (0, 0)))
 
     initial_field_was_none = initial_field is None
@@ -1282,7 +1273,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         a0_imag_ref,
         omega_ref,
         mode_ref,
-        c_ref,
+        medium_ref,
         ts_ref,
         sensors_ref,
         domain_ref,
@@ -1295,7 +1286,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
             py = p0_ref[beam_idx, 1]
             pz = p0_ref[beam_idx, 2]
             normp = jnp.sqrt(px * px + py * py + pz * pz)
-            signed_c = c_ref[...] * signed_mode
+            signed_c = medium_ref[0] * signed_mode
 
             delta = []
             for axis, momentum in enumerate((px, py, pz)):
@@ -1415,11 +1406,12 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
             root_real, root_imag = _complex_square_root(
                 denominator_real, denominator_imag
             )
+            root_sign = jnp.where(root_imag * (signed_c * times) < 0, -1.0, 1.0)
             amplitude_real, amplitude_imag = _complex_divide(
                 a0_real_ref[beam_idx],
                 a0_imag_ref[beam_idx],
-                root_real,
-                root_imag,
+                root_sign * root_real,
+                root_sign * root_imag,
             )
             phase_linear = sum(
                 delta[axis] * momentum for axis, momentum in enumerate((px, py, pz))
@@ -1439,12 +1431,13 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         def add_beam(beam_idx, accumulator):
             return add_mode(beam_idx, mode_ref[beam_idx], accumulator)
 
-        return lax.fori_loop(
+        summed = lax.fori_loop(
             0,
             num_beams,
             add_beam,
             jnp.zeros((time_block_size, sensor_block_size), dtype=jnp.float32),
         )
+        return summed * jnp.exp(-0.5 * medium_ref[1] * times)[:, None]
 
     def kernel(
         x0_ref,
@@ -1455,7 +1448,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         a0_imag_ref,
         omega_ref,
         mode_ref,
-        c_ref,
+        medium_ref,
         ts_ref,
         sensors_ref,
         domain_ref,
@@ -1471,7 +1464,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
             a0_imag_ref,
             omega_ref,
             mode_ref,
-            c_ref,
+            medium_ref,
             ts_ref,
             sensors_ref,
             domain_ref,
@@ -1487,7 +1480,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         a0_imag_ref,
         omega_ref,
         mode_ref,
-        c_ref,
+        medium_ref,
         ts_ref,
         sensors_ref,
         domain_ref,
@@ -1504,7 +1497,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
             a0_imag_ref,
             omega_ref,
             mode_ref,
-            c_ref,
+            medium_ref,
             ts_ref,
             sensors_ref,
             domain_ref,
@@ -1516,9 +1509,6 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
 
     def beam_index(unused_time_idx, unused_sensor_idx):
         return (0,)
-
-    def scalar_index(unused_time_idx, unused_sensor_idx):
-        return ()
 
     def time_index(time_idx, unused_sensor_idx):
         return (time_idx,)
@@ -1534,7 +1524,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
 
     beam_matrix_spec = pl.BlockSpec((num_beams, 3), beam_matrix_index)
     beam_spec = pl.BlockSpec((num_beams,), beam_index)
-    scalar_spec = pl.BlockSpec((), scalar_index)
+    medium_spec = pl.BlockSpec((2,), spatial_index)
     time_spec = pl.BlockSpec((time_block_size,), time_index)
     sensor_spec = pl.BlockSpec((sensor_block_size, 3), sensor_index)
     spatial_spec = pl.BlockSpec((3,), spatial_index)
@@ -1548,7 +1538,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         beam_spec,
         beam_spec,
         beam_spec,
-        scalar_spec,
+        medium_spec,
         time_spec,
         sensor_spec,
         spatial_spec,
@@ -1607,7 +1597,7 @@ def sum_gaussian_beam_real_hom_diag_3d_pallas(
         a0_imag,
         omega0,
         mode,
-        c0,
+        medium,
         ts,
         sensors,
         domain_size,

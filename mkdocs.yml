@@ -1,4 +1,5 @@
 site_name: beamax
+site_url: https://elma16.github.io/beamax/
 site_description: Multiscale Gaussian Beams in JAX — API documentation.
 site_author: Elliott Macneil
 
@@ -9,6 +10,8 @@ strict: true
 
 theme:
   name: material
+  logo: assets/beamax-logo-tile.png
+  favicon: assets/beamax-logo-tile.png
   features:
     - navigation.tabs
     - navigation.sections
@@ -69,19 +72,17 @@ plugins:
 
 nav:
   - index.md
-  - Guides:
-      - Custom low-frequency solvers: guides/custom-low-frequency-solvers.md
   - Examples:
       - examples/index.md
-      - Forward propagation: examples/forward.md
-      - Reconstruction: examples/reconstruction.md
+      - Quickstart: examples/quickstart.md
+      - Limited view: examples/reconstruction.md
       - Rays and autodiff: examples/rays.md
       - Single Gaussian beam: examples/single-gaussian-beam.md
-      - Diagnostics: examples/diagnostics.md
   - Basic API:
       - decomposition: api/decomposition.md
       - coefficients: api/coefficients.md
       - geometry: api/geometry.md
+      - Detector surfaces: api/surfaces.md
       - transforms: api/transforms.md
       - plotter: api/plotter.md
       - utils: api/utils.md

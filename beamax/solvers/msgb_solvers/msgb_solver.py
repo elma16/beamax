@@ -1,7 +1,7 @@
 import math
 from dataclasses import dataclass, replace
 from numbers import Integral, Real
-from typing import Literal, Union, Optional, Tuple
+from typing import Any, Literal, Union, Optional, Tuple
 import jax
 import jax.numpy as jnp
 import equinox as eqx
@@ -9,6 +9,7 @@ import numpy as np
 from jax.sharding import NamedSharding, PartitionSpec, Mesh
 
 from beamax.solvers.msgb_solvers.forward_solver_utils import (
+    _uses_fourier_velocity,
     compute_coefficients,
     threshold_coefficients,
     compute_forward_parameters,
@@ -19,9 +20,18 @@ from beamax.solvers.msgb_solvers.tr_solver_utils import (
     compute_TR_parameters,
 )
 from beamax.geometry import Domain, Sensor
+from beamax.solvers._detectors import forward_positions, oriented_surface, chart_data
 from beamax.transforms import MSWPT
 from beamax import utils
-from beamax.gb.gb_solvers import SolverFn, SolverConfig, solve_hom_diag
+from beamax.gb.gb_solvers import (
+    SolverFn,
+    SolverConfig,
+    solve_hom_diag,
+    solve_hom_general,
+    solve_hom_TR,
+    solve_ODE_base,
+    solve_ODE_batch_t,
+)
 from beamax.gb.pallas_config import PallasConfig
 from beamax.solvers.msgb_solvers.adjoint_solver_utils import compute_adj_parameters
 from beamax.coefficients import streamed_top_n_coefficients
@@ -101,8 +111,7 @@ def _validate_time_grid(
 ) -> Optional[float]:
     """Validate a finite, increasing, uniform time grid and return ``dt``.
 
-    A singleton grid is useful for evaluating a forward solution only at
-    $t=0$. In that case there is no time step to return.
+    A singleton grid requests one forward sample and has no time step to return.
     """
     ts_np = np.asarray(ts)
     if ts_np.ndim != 1 or ts_np.size == 0:
@@ -140,6 +149,15 @@ def _validate_time_grid(
             "ts must be finite, strictly increasing, and uniformly spaced."
         )
     return float((float(ts_np[-1]) - float(ts_np[0])) / (ts_np.size - 1))
+
+
+def _batch_beam_params(*arrays, batch_size, zero_padded_args):
+    """Keep an empty threshold selection as zero batches of the requested shape."""
+    if arrays[0].shape[0] == 0:
+        return tuple(a.reshape((0, batch_size) + a.shape[1:]) for a in arrays)
+    return utils.batch_data(
+        *arrays, batch_size=batch_size, zero_padded_args=zero_padded_args
+    )
 
 
 def form_adjoint_source(
@@ -460,8 +478,10 @@ class MSGBSolver(eqx.Module):
         ``"scan_real"``, ``"all_complex"``, ``"scan_complex"``, or the
         experimental accelerator mode ``"pallas_real"``.
     tr_ode_solver : SolverFn, optional
-        ODE integrator for the time-reversal dynamics. Falls back to
-        ``ode_solver`` when ``None``.
+        ODE integrator for per-beam inverse time grids. By default,
+        the built-in homogeneous and numerical forward solvers use
+        their corresponding per-beam integrators. A custom forward
+        integrator is reused when it supports per-beam time grids.
     sharding : ShardingStrategy, optional
         Multi-device sharding strategy. ``None`` runs on a single device.
     ode_config : SolverConfig, optional
@@ -528,7 +548,9 @@ class MSGBSolver(eqx.Module):
             Aggregation mode string. Must be one of the values listed in the
             class-level parameter documentation.
         tr_ode_solver : SolverFn, optional
-            ODE solver for time reversal. Defaults to ``ode_solver``.
+            Per-beam integrator for time reversal and the adjoint.
+            Defaults to the per-beam counterpart for a built-in solver,
+            or reuses the custom ``ode_solver``.
         sharding : ShardingStrategy, optional
             Multi-device sharding strategy.
         ode_config : SolverConfig, optional
@@ -656,6 +678,10 @@ class MSGBSolver(eqx.Module):
         self.batch_size = batch_size
         self.input_type = input_type
         self.ode_solver = ode_solver
+        if tr_ode_solver is None and ode_solver in (solve_hom_diag, solve_hom_general):
+            tr_ode_solver = solve_hom_TR
+        if tr_ode_solver is None and ode_solver is solve_ODE_base:
+            tr_ode_solver = solve_ODE_batch_t
         self.tr_ode_solver = ode_solver if tr_ode_solver is None else tr_ode_solver
         self.sharding = sharding
         self.ode_config = ode_config
@@ -782,7 +808,7 @@ class MSGBSolver(eqx.Module):
         wpt: MSWPT,
     ) -> Tuple[jnp.ndarray, ...]:
         """
-        Prepare beam parameters for a real-valued forward solve.
+        Prepare forward beams using the coefficient frame required by the renderer.
 
         Parameters
         ----------
@@ -800,37 +826,26 @@ class MSGBSolver(eqx.Module):
         Tuple[jnp.ndarray, ...]
             Beam parameters ``(p0s, M0s, x0s, omegas, a0s, modes)``.
         """
-        threshold = self.thr
-        if self.thr_strat == "top_n":
-            # Positive-half analysis cannot exceed half of each level.
-            threshold = self._effective_top_n(wpt, half_frame=True)
+        if dpdt is not None:
+            # The two propagation directions have different velocity polarisations.
+            return self._prepare_forward_params_both_modes(p0, dpdt, domain, wpt)
 
-        if dpdt is None:
-            # Zero initial velocity gives c+ = 0.5 WPT(p0).
-            if self._streams_top_n(wpt, p0.dtype):
-                coeff_pos_idx, max_pos_coeffs = streamed_top_n_coefficients(
-                    p0,
-                    wpt,
-                    top_n=int(threshold),
-                    input_type=self.input_type,
-                    positive_half=True,
-                    scale=0.5,
-                    boxes_per_chunk=self._boxes_per_chunk(),
-                )
-            else:
-                c_pos = 0.5 * wpt.forward(p0, self.input_type) * wpt.half_mask
-                coeff_pos_idx, max_pos_coeffs = threshold_coefficients(
-                    c_pos, threshold, self.thr_strat
-                )
-        else:
-            c_pos = compute_coefficients(
+        half_frame = self.use_real and wpt.has_conjugate_frame
+        threshold = self._effective_top_n(wpt, half_frame=half_frame)
+        if self._streams_top_n(wpt, p0.dtype):
+            coeff_pos_idx, max_pos_coeffs = streamed_top_n_coefficients(
                 p0,
-                dpdt,
-                self.input_type,
-                domain,
                 wpt,
-                mode="pos_only",
+                top_n=int(threshold),
+                input_type=self.input_type,
+                positive_half=half_frame,
+                scale=0.5,
+                boxes_per_chunk=self._boxes_per_chunk(),
             )
+        else:
+            c_pos = 0.5 * wpt.forward(p0, self.input_type)
+            if half_frame:
+                c_pos = c_pos * wpt.half_mask
             coeff_pos_idx, max_pos_coeffs = threshold_coefficients(
                 c_pos, threshold, self.thr_strat
             )
@@ -839,6 +854,9 @@ class MSGBSolver(eqx.Module):
             coeff_pos_idx, wpt, domain
         )
         a0s = a0s * max_pos_coeffs
+        if self.use_real and not half_frame:
+            # Full-frame real synthesis needs Re(u), while the real renderer sums 2 Re(u).
+            a0s = 0.5 * a0s
 
         params_to_concat = (p0s, M0s, x0s, ωs, a0s)
         p0s, M0s, x0s, ωs, a0s = tuple(
@@ -852,7 +870,7 @@ class MSGBSolver(eqx.Module):
             "pallas",
             "pallas_fused_hom_diag_3d",
         }:
-            p0s, M0s, x0s, ωs, a0s, modes = utils.batch_data(
+            p0s, M0s, x0s, ωs, a0s, modes = _batch_beam_params(
                 p0s,
                 M0s,
                 x0s,
@@ -864,11 +882,11 @@ class MSGBSolver(eqx.Module):
             )
         return (p0s, M0s, x0s, ωs, a0s, modes)
 
-    def _prepare_forward_params_complex(
+    def _prepare_forward_params_both_modes(
         self, p0: jnp.ndarray, dpdt: jnp.ndarray, domain: Domain, wpt: MSWPT
     ) -> Tuple[jnp.ndarray, ...]:
         """
-        Prepare beam parameters for a complex-valued forward solve.
+        Prepare independent signed half-waves for general initial data.
 
         Parameters
         ----------
@@ -890,9 +908,15 @@ class MSGBSolver(eqx.Module):
             p0, dpdt, self.input_type, domain, wpt, mode="both"
         )
 
-        (coeff_pos_idx, max_pos_coeffs), (coeff_neg_idx, max_neg_coeffs) = (
-            threshold_coefficients(c_pos, self._effective_top_n(wpt), self.thr_strat),
-            threshold_coefficients(c_neg, self._effective_top_n(wpt), self.thr_strat),
+        half_frame = self.use_real and wpt.has_conjugate_frame
+        if half_frame:
+            c_pos, c_neg = c_pos * wpt.half_mask, c_neg * wpt.half_mask
+        threshold = self._effective_top_n(wpt, half_frame=half_frame)
+        coeff_pos_idx, max_pos_coeffs = threshold_coefficients(
+            c_pos, threshold, self.thr_strat
+        )
+        coeff_neg_idx, max_neg_coeffs = threshold_coefficients(
+            c_neg, threshold, self.thr_strat
         )
 
         p0s, M0s, x0s, ωs, a0s, modes = compute_forward_parameters(
@@ -900,9 +924,15 @@ class MSGBSolver(eqx.Module):
         )
         max_coeffs = jnp.concatenate([max_pos_coeffs, max_neg_coeffs])
         a0s = a0s * max_coeffs
+        if self.use_real and not half_frame:
+            a0s = 0.5 * a0s
 
-        if self.aggregate_method in ["scan", "pallas"]:
-            p0s, M0s, x0s, ωs, a0s, modes = utils.batch_data(
+        if self._effective_forward_aggregate_method() in {
+            "scan",
+            "pallas",
+            "pallas_fused_hom_diag_3d",
+        }:
+            p0s, M0s, x0s, ωs, a0s, modes = _batch_beam_params(
                 p0s,
                 M0s,
                 x0s,
@@ -944,23 +974,13 @@ class MSGBSolver(eqx.Module):
             ``(pts, Mts, xts, omegas, ats, signum, ts)``.
         """
         self._validate_boundary_data(data, data_domain, sources, ts=ts)
-        threshold = self._effective_top_n(data_wpt)
-        if self._streams_top_n(data_wpt, data.dtype):
-            coeff_idx, max_coeffs = streamed_top_n_coefficients(
-                data,
-                data_wpt,
-                top_n=int(threshold),
-                input_type=self.input_type,
-                positive_half=False,
-                scale=0.5,
-                boxes_per_chunk=self._boxes_per_chunk(),
-            )
-        else:
-            # Zero initial derivative gives c+ = 0.5 WPT(data).
-            c_pos = 0.5 * data_wpt.forward(data, self.input_type)
-            coeff_idx, max_coeffs = threshold_coefficients(
-                c_pos, threshold, self.thr_strat
-            )
+        # Real boundary data only needs one member of each conjugate-frequency
+        # pair: the real renderer supplies its conjugate.  Apart from avoiding
+        # duplicate rays, this makes ``top_n`` count actual packet
+        # representatives, consistently with the real forward solver.
+        coeff_idx, max_coeffs = self._boundary_coefficients(
+            data, data_wpt, self.thr, input_type=self.input_type
+        )
 
         pts, Mts, xts, ωts, ats, signum, beam_times = compute_TR_parameters(
             coeff_idx, data_domain, data_wpt, sources
@@ -971,7 +991,7 @@ class MSGBSolver(eqx.Module):
         # Only these aggregators consume an explicit batch axis.
         inverse_aggregate = self._effective_inverse_aggregate_method()
         if inverse_aggregate in {"scan", "pallas", "terminal_xla"}:
-            pts, Mts, xts, ωts, ats, signum, beam_times = utils.batch_data(
+            pts, Mts, xts, ωts, ats, signum, beam_times = _batch_beam_params(
                 pts,
                 Mts,
                 xts,
@@ -1050,6 +1070,10 @@ class MSGBSolver(eqx.Module):
             )
         if ts is not None:
             _validate_time_grid(ts)
+            if float(ts[0]) != 0.0:
+                raise ValueError(
+                    "The inverse acquisition time grid must start at zero."
+                )
             data_span = (data.shape[0] - 1) * data_domain.dx[0]
             acquisition_span = float(np.asarray(ts)[-1] - np.asarray(ts)[0])
             if not np.isclose(acquisition_span, data_span, rtol=1e-6, atol=1e-12):
@@ -1060,24 +1084,16 @@ class MSGBSolver(eqx.Module):
             raise ValueError("sources must be a Sensor on a regular planar grid.")
 
         positions = np.asarray(sources.positions)
-        stds = np.std(positions, axis=0)
-        normal_axis = int(np.argmin(stds))
+        normal_axis = int(np.argmin(np.ptp(positions, axis=0)))
         tolerance = 1e-7 * max(1.0, float(np.max(sources.domain.grid_size)))
-        if stds[normal_axis] > tolerance:
+        if np.std(positions[:, normal_axis]) > tolerance:
             raise ValueError("sources must lie on an axis-aligned planar surface.")
 
         tangential_axes = [ax for ax in range(positions.shape[1]) if ax != normal_axis]
-        counts = []
-        for axis in tangential_axes:
-            values = np.unique(positions[:, axis])
-            if values.size > 2 and not np.allclose(
-                np.diff(values), np.diff(values)[0], rtol=1e-6, atol=tolerance
-            ):
-                raise ValueError(
-                    "sources must be uniformly spaced on the detector plane."
-                )
-            counts.append(int(values.size))
-        expected_detector_shape = tuple(counts) if counts else (1,)
+        detector_values = [np.unique(positions[:, axis]) for axis in tangential_axes]
+        expected_detector_shape = tuple(values.size for values in detector_values) or (
+            1,
+        )
         actual_detector_shape = tuple(data.shape[1:]) or (1,)
         if actual_detector_shape != expected_detector_shape:
             raise ValueError(
@@ -1087,14 +1103,29 @@ class MSGBSolver(eqx.Module):
         if math.prod(expected_detector_shape) != positions.shape[0]:
             raise ValueError("sources must form a complete Cartesian detector grid.")
 
+        for data_axis, values in enumerate(detector_values, start=1):
+            if values.size > 1 and not np.allclose(
+                np.diff(values), data_domain.dx[data_axis], rtol=1e-6, atol=tolerance
+            ):
+                raise ValueError(
+                    "Detector spacing must match the corresponding data_domain.dx."
+                )
+        if tangential_axes:
+            sort_keys = tuple(positions[:, a] for a in reversed(tangential_axes))
+            if not np.array_equal(np.lexsort(sort_keys), np.arange(len(positions))):
+                raise ValueError(
+                    "Order detector positions and boundary channels in Cartesian grid order."
+                )
+
     def forward(
         self,
         p0: jnp.ndarray,
         domain: Domain,
-        sensors: Union[Sensor, jnp.ndarray],
-        ts: jnp.ndarray,
-        wpt: MSWPT,
+        sensors: Union[Sensor, jnp.ndarray, None] = None,
+        ts: Optional[jnp.ndarray] = None,
+        wpt: Optional[MSWPT] = None,
         *,
+        detectors=None,
         dpdt: Optional[jnp.ndarray] = None,
     ) -> jnp.ndarray:
         r"""
@@ -1109,20 +1140,25 @@ class MSGBSolver(eqx.Module):
         $$
 
         The ``dpdt`` argument supplies $\dot p_0$ and is zero for standard
-        photoacoustic tomography.
+        photoacoustic tomography. On a fully periodic grid with scalar sound
+        speed, the initial velocity is polarised at its individual Fourier
+        frequencies and its spatial mean is integrated separately. Other media
+        use the principal symbol at each packet's central frequency and position.
 
         Parameters
         ----------
         p0 : jnp.ndarray, shape (*N,)
-            Initial pressure field. Real or complex; dtype selects the
-            underlying beam formulation.
+            Initial pressure field. Complex data require a complex sum method.
         domain : Domain
-            Computational domain and medium.
+            Computational domain and medium. A constant ``domain.lam``
+            damps each beam amplitude by ``exp(-domain.lam * t / 2)``.
         sensors : Sensor or jnp.ndarray
             Sensor geometry. Either a :class:`Sensor` or an array of
             positions in physical units, shape ``(Ns, ndim)``.
         ts : jnp.ndarray, shape (Nt,)
-            Time grid.
+            Nonnegative sample times, increasing and uniformly spaced when
+            more than one sample is requested. The initial data are at time
+            zero, including when the first requested sample is later.
         wpt : MSWPT
             Wave-packet transform used to build the beam decomposition.
         dpdt : jnp.ndarray, optional
@@ -1133,6 +1169,12 @@ class MSGBSolver(eqx.Module):
         jnp.ndarray, shape (Nt, Ns)
             Pressure at each sensor over time.
         """
+        if ts is None or wpt is None:
+            raise TypeError("MSGB forward requires ts and wpt.")
+        if detectors is not None:
+            if sensors is not None:
+                raise TypeError("Give only one of detectors and sensors.")
+            sensors = forward_positions(domain, detectors)
         sensor_data, _ = self.forward_with_params(
             p0, domain, sensors, ts, wpt, dpdt=dpdt
         )
@@ -1142,10 +1184,11 @@ class MSGBSolver(eqx.Module):
         self,
         p0: jnp.ndarray,
         domain: Domain,
-        sensors: Union[Sensor, jnp.ndarray],
-        ts: jnp.ndarray,
-        wpt: MSWPT,
+        sensors: Union[Sensor, jnp.ndarray, None] = None,
+        ts: Optional[jnp.ndarray] = None,
+        wpt: Optional[MSWPT] = None,
         *,
+        detectors=None,
         dpdt: Optional[jnp.ndarray] = None,
     ) -> Tuple[jnp.ndarray, Tuple[jnp.ndarray, ...]]:
         """
@@ -1162,6 +1205,12 @@ class MSGBSolver(eqx.Module):
             Beam parameters used in the solve:
             ``(p0s, M0s, x0s, omegas, a0s, modes)``.
         """
+        if ts is None or wpt is None:
+            raise TypeError("MSGB forward requires ts and wpt.")
+        if detectors is not None:
+            if sensors is not None:
+                raise TypeError("Give only one of detectors and sensors.")
+            sensors = forward_positions(domain, detectors)
         dpdt_was_omitted = dpdt is None
         if tuple(p0.shape) != domain.N or (
             dpdt is not None and tuple(dpdt.shape) != domain.N
@@ -1173,6 +1222,12 @@ class MSGBSolver(eqx.Module):
         if wpt.dyadic_decomp.N != domain.N:
             raise ValueError("wpt grid shape must match domain.N.")
         _validate_time_grid(ts, allow_singleton=True)
+        first_time = float(ts[0])
+        if first_time < 0.0:
+            raise ValueError("Forward sample times must be nonnegative.")
+        if first_time > 0.0:
+            ts = jnp.asarray(ts)
+            ts = jnp.concatenate([jnp.zeros((1,), dtype=ts.dtype), ts])
 
         forward_aggregate = self._effective_forward_aggregate_method()
         use_sharding = self.sharding is not None and forward_aggregate == "all"
@@ -1241,18 +1296,14 @@ class MSGBSolver(eqx.Module):
                     "hom_diag_3d_pallas expects sensor positions of shape (Ns, 3)."
                 )
 
-        if input_is_complex:
-            effective_dpdt = jnp.zeros_like(p0) if dpdt is None else dpdt
-            params = self._prepare_forward_params_complex(
-                p0, effective_dpdt, domain, wpt
-            )
-        else:
-            params = self._prepare_forward_params_real(
-                p0,
-                None if dpdt_was_omitted else dpdt,
-                domain,
-                wpt,
-            )
+        mean_velocity = None
+        if dpdt is not None and _uses_fourier_velocity(domain):
+            if self.input_type == "fourier":
+                dc_index = tuple(n // 2 for n in domain.N)
+                mean_velocity = dpdt[dc_index] / math.sqrt(math.prod(domain.N))
+            else:
+                mean_velocity = jnp.mean(dpdt)
+        params = self._prepare_forward_params_real(p0, dpdt, domain, wpt)
 
         if use_sharding:
             assert self.sharding is not None  # implied by `use_sharding`
@@ -1275,21 +1326,82 @@ class MSGBSolver(eqx.Module):
             ),
         )
 
+        if mean_velocity is not None:
+            # The zero Fourier mode satisfies u'' + lam*u' = 0. It has
+            # no ray and contributes equally at all receivers.
+            integral = (
+                ts if domain.lam == 0 else -jnp.expm1(-domain.lam * ts) / domain.lam
+            )
+            sensor_data = sensor_data + (mean_velocity * integral).reshape(
+                (ts.size,) + (1,) * (sensor_data.ndim - 1)
+            )
         if use_sharding:
             sensor_data = self._replicate_array(sensor_data)
 
+        if first_time > 0.0:
+            sensor_data = sensor_data[1:]
         return sensor_data, params
+
+    def _boundary_coefficients(
+        self, data, data_wpt, threshold, *, input_type="spatial"
+    ):
+        """Select and scale pressure packets for the configured inverse renderer."""
+        half_frame = self.use_real and data_wpt.has_conjugate_frame
+        threshold = self._effective_top_n(data_wpt, half_frame=half_frame)
+        if self._streams_top_n(data_wpt, data.dtype):
+            coeff_idx, max_coeffs = streamed_top_n_coefficients(
+                data,
+                data_wpt,
+                top_n=int(threshold),
+                input_type=input_type,
+                positive_half=half_frame,
+                scale=0.5,
+                boxes_per_chunk=self._boxes_per_chunk(),
+            )
+        else:
+            # Zero initial derivative gives c+ = 0.5 WPT(data).
+            c_pos = 0.5 * data_wpt.forward(data, input_type)
+            if half_frame:
+                c_pos = c_pos * data_wpt.half_mask
+            coeff_idx, max_coeffs = threshold_coefficients(
+                c_pos, threshold, self.thr_strat
+            )
+
+        if self.use_real and not half_frame:
+            max_coeffs = 0.5 * max_coeffs
+        return coeff_idx, max_coeffs
+
+    def _chart_options(self, domain, ts) -> dict[str, Any]:
+        method = self._effective_inverse_aggregate_method()
+        return dict(
+            batch_size=self.batch_size,
+            ode_solver=self.tr_ode_solver,
+            solver_config=self.ode_config,
+            aggregate_method=method,
+            pallas_config=self._effective_pallas_config(
+                domain.periodic, aggregate_method=method
+            ),
+            select_coefficients=self._boundary_coefficients,
+            use_real=self.use_real,
+            sharding=self.sharding,
+            time_origin=float(ts[0]),
+        )
 
     def time_reversal(
         self,
         data: jnp.ndarray,
         domain: Domain,
-        sensors: Sensor,
-        sources: Sensor,
-        ts,
-        data_domain: Domain,
-        data_wpt: MSWPT,
-    ) -> jnp.ndarray:
+        sensors=None,
+        sources=None,
+        ts=None,
+        data_domain=None,
+        data_wpt=None,
+        *,
+        detectors=None,
+        front=None,
+        eval_points=None,
+        return_diagnostics=False,
+    ) -> jnp.ndarray | tuple[jnp.ndarray, dict]:
         """
         MSGB time-reversal reconstruction.
 
@@ -1323,13 +1435,43 @@ class MSGBSolver(eqx.Module):
         ------
         ValueError
             If any axis of ``domain`` is periodic.
+        NotImplementedError
+            If ``domain.lam`` is nonzero. This reconstruction uses a lossless domain.
 
         Notes
         -----
-        Time reversal here uses per-beam time intervals (via
-        :func:`beamax.gb.solve_ODE_batch_t`) regardless of the forward
-        integrator, to accommodate the variable emission time of each beam.
+        Time reversal uses a separate launch time for each boundary packet.
         """
+        if detectors is not None:
+            from beamax.surfaces import surface_time_reversal
+
+            if any(v is not None for v in (sensors, sources, data_domain)):
+                raise TypeError("Give detectors and ts for the acquisition.")
+            surface = oriented_surface(domain, detectors, front)
+            data, acquisition = chart_data(data, surface, ts, data_wpt)
+            image, diagnostic = surface_time_reversal(
+                data,
+                acquisition,
+                data_wpt,
+                surface,
+                domain,
+                self.thr,
+                eval_points=eval_points,
+                **self._chart_options(domain, ts),
+            )
+            return (image, diagnostic) if return_diagnostics else image
+        if front is not None or eval_points is not None or return_diagnostics:
+            raise TypeError("These options require detectors.")
+        if (
+            sensors is None
+            or sources is None
+            or ts is None
+            or data_domain is None
+            or data_wpt is None
+        ):
+            raise TypeError(
+                "Give the boundary source, evaluation points, acquisition grid, times and transform."
+            )
         p0_recon, _ = self.time_reversal_with_params(
             data, domain, sensors, sources, ts, data_domain, data_wpt
         )
@@ -1339,7 +1481,7 @@ class MSGBSolver(eqx.Module):
         self,
         data: jnp.ndarray,
         domain: Domain,
-        sensors: Sensor,
+        sensors: Sensor | jnp.ndarray,
         sources: Sensor,
         ts,
         data_domain: Domain,
@@ -1359,10 +1501,16 @@ class MSGBSolver(eqx.Module):
         params : tuple of jnp.ndarray
             Beam parameters used in the solve.
         """
+        if domain.lam != 0.0:
+            raise NotImplementedError(
+                "MSGB inverse propagation requires a lossless domain (lam=0)."
+            )
         if any(domain.periodic):
             raise ValueError(
                 "The MSGB time reversal solver only supports free space boundary conditions."
             )
+        if data_wpt.dyadic_decomp.N != data_domain.N:
+            raise ValueError("data_wpt grid shape must match data_domain.N.")
         if data.dtype in complex_dtypes and self.use_real:
             raise ValueError(
                 "Complex time-reversal data requires an *_complex sum_method; "
@@ -1398,6 +1546,7 @@ class MSGBSolver(eqx.Module):
             domain_size=domain.grid_size,
             periodic=jnp.array(domain.periodic),
             ode_solver=self.tr_ode_solver,
+            use_real=self.use_real,
             aggregate_method=inverse_aggregate,
             solver_config=self.ode_config,
             pallas_config=self._effective_pallas_config(
@@ -1439,21 +1588,27 @@ class MSGBSolver(eqx.Module):
         -------
         Tuple of beam parameters suitable for `compute_TR_result`.
         """
-        # Direct source analysis avoids the IVP half-wave factor; B^{-1} needs
-        # the signed temporal boxes.
-        threshold = self._effective_top_n(data_wpt)
+        # Direct source analysis avoids the IVP half-wave polarisation factor.
+        # A real renderer supplies each selected packet's conjugate, so analyse
+        # only one conjugate-frequency half. Complex renderers retain the full
+        # signed frame. In both cases the source coefficients themselves keep
+        # their raw scale.
+        half_frame = self.use_real and data_wpt.has_conjugate_frame
+        threshold = self._effective_top_n(data_wpt, half_frame=half_frame)
         if self._streams_top_n(data_wpt, source.dtype):
             coeff_idx, max_coeffs = streamed_top_n_coefficients(
                 source,
                 data_wpt,
                 top_n=int(threshold),
                 input_type=self.input_type,
-                positive_half=False,
+                positive_half=half_frame,
                 scale=1.0,
                 boxes_per_chunk=self._boxes_per_chunk(),
             )
         else:
             source_coeffs = data_wpt.forward(source, self.input_type)
+            if half_frame:
+                source_coeffs = source_coeffs * data_wpt.half_mask
             coeff_idx, max_coeffs = threshold_coefficients(
                 source_coeffs,
                 threshold,
@@ -1469,10 +1624,12 @@ class MSGBSolver(eqx.Module):
         )
 
         ats = ats * max_coeffs[:, None]
+        if self.use_real and not half_frame:
+            ats = 0.5 * ats
 
         inverse_aggregate = self._effective_inverse_aggregate_method()
         if inverse_aggregate in {"scan", "pallas", "terminal_xla"}:
-            pts, Mts, xts, omegas, ats, signum, ts = utils.batch_data(
+            pts, Mts, xts, omegas, ats, signum, ts = _batch_beam_params(
                 pts,
                 Mts,
                 xts,
@@ -1490,14 +1647,22 @@ class MSGBSolver(eqx.Module):
         self,
         data: jnp.ndarray,
         domain: Domain,
-        sensors: Union[Sensor, jnp.ndarray],
-        sources: Sensor,
-        ts: jnp.ndarray,
-        data_domain: Domain,
-        data_wpt: MSWPT,
+        sensors=None,
+        sources=None,
+        ts=None,
+        data_domain=None,
+        data_wpt=None,
         *,
+        detectors=None,
+        front=None,
+        eval_points=None,
+        pairing=None,
+        element_measures=None,
+        guard=None,
+        exterior_speed=None,
+        return_diagnostics=False,
         window: Optional[jnp.ndarray] = None,
-    ) -> jnp.ndarray:
+    ) -> jnp.ndarray | tuple[jnp.ndarray, dict]:
         r"""
         Principal-symbol MSGB approximation of the continuous PAT adjoint.
 
@@ -1535,7 +1700,99 @@ class MSGBSolver(eqx.Module):
             Principal-symbol approximation to $P^*r$ for unweighted image and
             data $L^2$ pairings. This is not the exact transpose of the
             thresholded discrete MSGB forward solver.
+
+        Raises
+        ------
+        NotImplementedError
+            If ``domain.lam`` is nonzero. This approximation uses a lossless domain.
         """
+        if detectors is not None:
+            from beamax.solvers._detectors import detector_measure
+            from beamax.surfaces import DetectorSurface, surface_adjoint
+
+            if any(v is not None for v in (sensors, sources, data_domain)):
+                raise TypeError("Give detectors and ts for the acquisition.")
+            surface = oriented_surface(domain, detectors, front)
+            data, acquisition = chart_data(data, surface, ts, data_wpt)
+            pairing, measure = detector_measure(
+                detectors, pairing, element_measures, surface.num_sensors
+            )
+            guard = self.adjoint_relative_guard if guard is None else guard
+            operator_pairing = pairing
+            scale = 1.0
+            if pairing == "euclidean":
+                operator_pairing = "element_sum"
+                scale = math.prod(domain.dx) / acquisition.dx[0]
+            elif pairing == "surface_area" and not isinstance(
+                detectors, DetectorSurface
+            ):
+                data = data * jnp.broadcast_to(measure, (surface.num_sensors,)).reshape(
+                    surface.shape
+                )
+                operator_pairing = "element_sum"
+            from beamax.surfaces.ring import circular_boundary_speed, ring_adjoint
+
+            speed = circular_boundary_speed(surface, domain, exterior_speed)
+            options: dict[str, Any] = dict(
+                guard=guard,
+                window=window,
+                eval_points=eval_points,
+                **self._chart_options(domain, ts),
+            )
+            if (
+                speed is not None
+                and surface.circle_geometry is not None
+                and not jnp.iscomplexobj(data)
+            ):
+                centre, radius = surface.circle_geometry
+                image, diagnostic = ring_adjoint(
+                    data,
+                    acquisition,
+                    data_wpt,
+                    domain,
+                    self.thr,
+                    centre=centre,
+                    radius=radius,
+                    boundary_speed=speed,
+                    pairing="arc_length"
+                    if operator_pairing == "surface_area"
+                    else "element_sum",
+                    **options,
+                )
+                diagnostic["adjoint_formula"] = "circular"
+            else:
+                image, diagnostic = surface_adjoint(
+                    data,
+                    acquisition,
+                    data_wpt,
+                    surface,
+                    domain,
+                    self.thr,
+                    pairing=operator_pairing,
+                    **options,
+                )
+                diagnostic["adjoint_formula"] = "general"
+            image = image * scale
+            return (image, diagnostic) if return_diagnostics else image
+        if (
+            any(
+                v is not None
+                for v in (front, eval_points, pairing, element_measures, exterior_speed)
+            )
+            or return_diagnostics
+            or guard is not None
+        ):
+            raise TypeError("These options require detectors.")
+        if (
+            sensors is None
+            or sources is None
+            or ts is None
+            or data_domain is None
+            or data_wpt is None
+        ):
+            raise TypeError(
+                "Give the boundary source, evaluation points, acquisition grid, times and transform."
+            )
         q_T, _ = self.adjoint_with_params(
             data,
             domain,
@@ -1574,11 +1831,17 @@ class MSGBSolver(eqx.Module):
         params : tuple of jnp.ndarray
             Beam parameters used internally.
         """
+        if domain.lam != 0.0:
+            raise NotImplementedError(
+                "MSGB inverse propagation requires a lossless domain (lam=0)."
+            )
         if any(domain.periodic):
             raise ValueError(
                 "MSGBSolver.adjoint currently assumes non-periodic spatial "
                 "boundaries in the reconstruction domain."
             )
+        if data_wpt.dyadic_decomp.N != data_domain.N:
+            raise ValueError("data_wpt grid shape must match data_domain.N.")
         if data.dtype in complex_dtypes and self.use_real:
             raise ValueError(
                 "Complex adjoint data requires an *_complex sum_method; "
@@ -1614,6 +1877,7 @@ class MSGBSolver(eqx.Module):
             domain_size=domain.grid_size,
             periodic=jnp.array(domain.periodic),
             ode_solver=self.tr_ode_solver,
+            use_real=self.use_real,
             aggregate_method=inverse_aggregate,
             solver_config=self.ode_config,
             pallas_config=self._effective_pallas_config(

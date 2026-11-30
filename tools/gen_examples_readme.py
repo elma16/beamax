@@ -10,18 +10,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from example_metadata import ExampleInfo, read_example_info
+from example_metadata import ExampleInfo, colab_url, read_example_info
 
-GITHUB_REPO = "elma16/beamax"
-GITHUB_BRANCH = "main"
 PUBLIC_EXAMPLES_ROOT = Path("examples")
 
 GROUPS = [
-    ("forward", "Forward propagation"),
+    ("quickstart", "Quickstart"),
     ("reconstruction", "Reconstruction"),
     ("rays", "Rays and autodiff"),
     ("single-gaussian-beam", "Single Gaussian beam diagnostics"),
-    ("diagnostics", "Diagnostics"),
 ]
 
 
@@ -37,10 +34,6 @@ def gallery_sort_key(entry: tuple[Path, ExampleInfo]) -> tuple[bool, str]:
     """Sort base smoke examples before optional examples, then by filename."""
     path, info = entry
     return (not info.smoke, path.name)
-
-
-def colab_url(rel_nb: str) -> str:
-    return f"https://colab.research.google.com/github/{GITHUB_REPO}/blob/{GITHUB_BRANCH}/{rel_nb}"
 
 
 def gallery_entry(py_path: Path, info: ExampleInfo) -> str:
@@ -92,8 +85,10 @@ python tools/run_examples.py --directory examples --include-optional --silent-fi
     )
     intro = """# Examples
 
-Run scripts from the repository root. Selected examples include Colab notebooks;
-optional requirements are listed below.
+Start with the [ring quickstart](quickstart/2d_ring_quickstart.ipynb): simulate
+photoacoustic data on a ring of detectors and reconstruct it by time reversal
+and the adjoint. Each example is split into cells, so you can change the
+phantom, the detectors or the beam budget and rerun from that cell.
 
 ## Gallery
 """
