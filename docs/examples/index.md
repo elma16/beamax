@@ -23,4 +23,4 @@ python examples/quickstart/2d_ring_quickstart.py
 For other detector shapes, the [detector surface guide](../api/surfaces.md)
 explains how to order measured traces and reconstruct a region of interest.
 To run your own low-frequency solver in the Hybrid solver, see the
-[hybrid backend guide](../guides/custom-low-frequency-solvers.md).
+[Hybrid solver API](../api/solvers/hybrid_solver.md).

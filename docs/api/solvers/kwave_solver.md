@@ -14,8 +14,7 @@ Two- and three-dimensional `k-wave-python` integration. Install with
 | `KWaveSolver(backend="python", device="gpu")` | k-wave-python's Python solver with CuPy |
 | `KWaveSolver(backend="mac")` | Native Metal executable on an Apple silicon GPU |
 
-`backend="cpp", device="metal"` also selects Metal. For installation and
-reconstruction examples, see [Run k-Wave on Apple Metal](../../guides/kwave-metal.md).
+`backend="cpp", device="metal"` also selects Metal.
 For an inverse calculation that previously used the automatic Python fallback,
 select `backend="python"`. Native solvers raise an error for unsupported
 records or settings.

@@ -72,9 +72,6 @@ plugins:
 
 nav:
   - index.md
-  - Guides:
-      - Custom low-frequency solvers: guides/custom-low-frequency-solvers.md
-      - Apple silicon with k-Wave and JAX: guides/kwave-metal.md
   - Examples:
       - examples/index.md
       - Quickstart: examples/quickstart.md
