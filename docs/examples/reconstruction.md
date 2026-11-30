@@ -18,18 +18,20 @@ detectors = DetectorSurface.plane(
 # detectors = DetectorSurface.arc((6.4e-3, 6.4e-3), 6e-3, np.pi / 2, 3 * np.pi / 2, 128)
 ```
 
-k-Wave records the pressure, and every reconstruction starts from that record.
-The wave-packet transform treats the detector axis as periodic, so
-`prepare_open_data` tapers the outer elements and pads the record with silent
-channels; MSGB and Hybrid reconstruct from the padded record and chart. k-Wave
-injects the time-reversed data on grid nodes, so the semicircle's elements are
-moved to the nearest nodes, at most 0.061 mm.
+k-Wave records the pressure, and every reconstruction starts from its sensor
+data. The wave-packet transform treats the detector axis as periodic, so
+`prepare_open_data` tapers the outer elements and pads the sensor data with
+silent channels; MSGB and Hybrid reconstruct from the padded sensor data and
+chart. k-Wave injects the time-reversed data on grid nodes, so the
+semicircle's elements are moved to the nearest nodes, at most 0.061 mm.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb)
 
 ## Planar sensor on one face
 
-![The square with the planar sensor on the left, the records, time reversals and adjoints of k-Wave, MSGB and Hybrid, a trace and a profile](../assets/examples/2d_limited_view.png)
+![The k-Wave sensor data of the planar sensor, its differences from MSGB and Hybrid, and the traces at the detector where k-Wave and MSGB differ most](../assets/examples/2d_limited_view_forward.png)
+
+![The square with the planar sensor on the left, the time reversals and adjoints of k-Wave, MSGB and Hybrid, and profiles along the dashed line](../assets/examples/2d_limited_view_reconstruction.png)
 
 The example measures the jump each time reversal recovers across each edge of
 the square. A perfect edge scores 1, and an edge seen from one side only
@@ -48,7 +50,9 @@ them and shows no jump.
 
 ## Semicircle
 
-![The square with the semicircle on the left, and the same comparison](../assets/examples/2d_limited_view_semicircle.png)
+![The k-Wave sensor data of the semicircle, its differences from MSGB and Hybrid, and the traces at the detector where k-Wave and MSGB differ most](../assets/examples/2d_limited_view_semicircle_forward.png)
+
+![The square with the semicircle on the left, the time reversals and adjoints of k-Wave, MSGB and Hybrid, and profiles along the dashed line](../assets/examples/2d_limited_view_semicircle_reconstruction.png)
 
 | Edge | k-Wave | MSGB | Hybrid |
 | --- | --- | --- | --- |

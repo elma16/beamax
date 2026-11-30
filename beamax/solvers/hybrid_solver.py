@@ -675,8 +675,8 @@ class HybridSolver(eqx.Module):
                     lf_result, context.target_shape, order=self.config.order
                 )
             if operation == "forward" and self.config.interp_method == "fourier":
-                # Correct unitary-crop inflation when the field and detector
-                # records have different numbers of spatial axes.
+                # Correct unitary-crop inflation when the field and the sensor
+                # data have different numbers of spatial axes.
                 output_ratio = math.prod(
                     target / source
                     for source, target in zip(source_shape, context.target_shape)

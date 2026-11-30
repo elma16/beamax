@@ -57,7 +57,7 @@ def surface_adjoint(
     The default data pairing uses dt times the physical surface measure.
     `element_sum` uses dt per detector. Both use the volume measure in the image.
     A real time window or a window broadcastable over the traces is applied before
-    spectral differentiation. Taper the residual at the ends of the time record.
+    spectral differentiation. Taper the residual at the ends of the time axis.
 
     The advanced principal symbol weights each retained boundary packet at its
     centre. Packets with incidence cosine at or below `guard` are excluded.

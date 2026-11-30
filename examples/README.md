@@ -9,7 +9,7 @@ phantom, the detectors or the beam budget and rerun from that cell.
 
 ### Quickstart
 
-- [`2d_ring_quickstart.py`](quickstart/2d_ring_quickstart.py) — Simulate ring photoacoustic data with MSGB and reconstruct it by time reversal and the adjoint. [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb)
+- [`2d_ring_quickstart.py`](quickstart/2d_ring_quickstart.py) — Simulate ring photoacoustic data with k-Wave and MSGB, and reconstruct it using time reversal and the adjoint. _(requires `beamax[kwave,viz-mpl]`; excluded from default smoke)_ [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb)
 
 ### Reconstruction
 

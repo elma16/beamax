@@ -6,7 +6,7 @@ the phantom, the detectors or the number of beams and rerun from that cell.
 
 | Example | What you will see | Notebook |
 | --- | --- | --- |
-| [Quickstart](quickstart.md) | Two wave packets imaged with a ring of 256 detectors: the recorded pressure, time reversal and the adjoint. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb) |
+| [Quickstart](quickstart.md) | A low- and a high-frequency wave packet imaged with a ring of 256 detectors, comparing the sensor data, time reversals and adjoints of k-Wave and MSGB. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb) |
 | [Limited view](reconstruction.md) | A square reconstructed from a planar sensor on one face or a semicircle, with k-Wave, MSGB and the Hybrid solver side by side. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb) |
 
 The examples use double precision. MSGB runs on the selected JAX device and

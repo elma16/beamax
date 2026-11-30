@@ -49,7 +49,7 @@ class DetectorMask:
 
     ``binary_mask`` has the domain shape. Row ``j`` of ``realized_positions``
     is the grid position of chart element ``j``. Index the last axis of a
-    flat pressure record with ``mask_to_chart`` or ``chart_to_mask`` to read
+    flat sensor data array with ``mask_to_chart`` or ``chart_to_mask`` to read
     its channels in the indicated order.
     """
 

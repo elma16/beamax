@@ -188,7 +188,7 @@ def _dominant_items(
         if data_shape is None:
             raise ValueError(
                 "time_reversal/adjoint estimates need data_shape "
-                "(the acquired (Nt, *detector) record)."
+                "(the shape of the acquired (Nt, *detector) sensor data)."
             )
         selection_cells = math.prod(data_shape)
 
@@ -210,9 +210,9 @@ def _dominant_items(
 
     if operation == "forward":
         items.append(("initial pressure field", n_grid * float_bytes))
-        record = num_times * num_detectors * float_bytes
-        items.append(("sensor record (output)", record))
-        items.append(("field accumulator + batch contribution", 2 * record))
+        sensor_data = num_times * num_detectors * float_bytes
+        items.append(("sensor data (output)", sensor_data))
+        items.append(("field accumulator + batch contribution", 2 * sensor_data))
         if forward_kernel != "hom_diag_3d_pallas":
             items.append(
                 (
@@ -222,7 +222,7 @@ def _dominant_items(
             )
     else:
         items.append(
-            ("acquired data record", math.prod(data_shape or ()) * float_bytes)
+            ("acquired sensor data", math.prod(data_shape or ()) * float_bytes)
         )
         if operation == "adjoint":
             items.append(

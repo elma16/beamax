@@ -42,8 +42,8 @@ Apple silicon with macOS 15 or newer.
 ## Examples
 
 - [Quickstart](examples/quickstart/2d_ring_quickstart.ipynb): simulate the
-  pressure of two wave packets on a ring of detectors and reconstruct them by
-  time reversal and the adjoint.
+  pressure of a low- and a high-frequency wave packet on a ring of detectors
+  with k-Wave and MSGB, and reconstruct them by time reversal and the adjoint.
 - [Limited view](examples/reconstruction/2d_limited_view.ipynb): reconstruct a
   square from a planar sensor on one face or a semicircle, and compare k-Wave,
   MSGB and the Hybrid solver.

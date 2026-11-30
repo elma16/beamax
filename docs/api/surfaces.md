@@ -69,7 +69,7 @@ chart_traces = mask_traces[..., mapping.mask_to_chart]
 mask_traces = chart_traces[..., mapping.chart_to_mask]
 ```
 
-Both permutations index the channel axis of a flat `(Nt, Ndetectors)` record, including when the record is square. For a 3D patch, flatten its two parameter axes in C order before applying the permutation.
+Both permutations index the channel axis of flat `(Nt, Ndetectors)` sensor data, including when the array is square. For a 3D patch, flatten its two parameter axes in C order before applying the permutation.
 
 By default, `to_mask` requires every receiver to coincide with a grid node to within floating-point roundoff. For deliberate nearest-node sampling, use `mapping = surface.to_mask(domain, snap=True)`. Compare `mapping.realized_positions` with `surface.positions()` to see how far each receiver moved, in the original surface order.
 
@@ -100,7 +100,7 @@ Choose the pairing used to measure the residual in your objective function.
 - `"surface_area"` weights each detector by the physical length or area it represents and each time sample by `dt`. On the ellipse, equal angle increments cover different arc lengths. On a 3D detector patch, the two chart increments and the local surface metric determine the area.
 - `"element_sum"` weights every detector equally and each time sample by `dt`. Use this when the objective sums the squared residuals over detector channels, including when their spacing varies.
 
-Both pairings weight the image inner product by pixel area in 2D or voxel volume in 3D. `surface_adjoint` differentiates the residual in time, weights each wave packet using the local sound speed and angle of incidence, and propagates it back to the image. Spectral differentiation treats the time record as periodic. If the residual has significant amplitude at either end, supply a real time taper of shape `(nt,)` through `window`. It multiplies all channels before differentiation.
+Both pairings weight the image inner product by pixel area in 2D or voxel volume in 3D. `surface_adjoint` differentiates the residual in time, weights each wave packet using the local sound speed and angle of incidence, and propagates it back to the image. Spectral differentiation treats the sensor data as periodic in time. If the residual has significant amplitude at either end, supply a real time taper of shape `(nt,)` through `window`. It multiplies all channels before differentiation.
 
 The packet weight uses the leading high-frequency approximation to the boundary-source operator. The solver discards evanescent packets. The weight becomes singular at grazing incidence, so `guard=0.05` keeps packets whose absolute incidence cosine exceeds 0.05, measured from the detector normal. Inspect `diagnostics["boundary_multiplier"]` for each selected packet's complex weight. The result approximates the continuous adjoint. Selecting the strongest `top_n` packets makes that selection depend on the input, so a discrete forward/adjoint dot-product check can have a nonzero error.
 

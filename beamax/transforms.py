@@ -424,7 +424,7 @@ class MSWPT(eqx.Module):
         self.sum_gsquare = sum_gsquare
         # Pyright cannot see JAX's dynamically attached x64 flag.
         x64_enabled = bool(getattr(jax.config, "x64_enabled", False))
-        self.complex_dtype = jnp.complex128 if x64_enabled else jnp.complex64
+        self.complex_dtype = jnp.dtype(jnp.complex128 if x64_enabled else jnp.complex64)
         boxes_cumsum_arr = jnp.concatenate(
             [jnp.array([0]), self.dyadic_decomp.num_boxes_ndim_cumsum]
         )
