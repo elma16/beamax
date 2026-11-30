@@ -4,12 +4,10 @@ beamax provides multiscale Gaussian beam solvers and wave-packet transforms for 
 
 ## Start here
 
-Install beamax with `python -m pip install "beamax[viz-mpl]"` (Python 3.12 or
-newer). The [quickstart](examples/quickstart.md) simulates the pressure on a
-ring of detectors with k-Wave and MSGB, and reconstructs the image by time
-reversal and the adjoint.
-The [example gallery](examples/index.md) continues with limited-view
-reconstruction, comparing k-Wave, MSGB and the Hybrid solver.
+Install the example dependencies with `python -m pip install "beamax[kwave,viz-mpl]"`
+(Python 3.12 or newer). The [quickstart](examples/quickstart.md) simulates
+pressure on a ring of detectors and reconstructs the initial pressure. Find
+more workflows in the [example gallery](examples/index.md).
 
 ## Packages
 

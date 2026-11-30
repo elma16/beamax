@@ -2,29 +2,25 @@
 
 ## 2D ray bending
 
-Launch 60 parallel rays towards a smooth sound-speed lens. Follow their
-trajectories on the map of `c(x)` and compare their final directions with
-their common launch direction. Requires `beamax[viz-mpl]`.
+[Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_ray_bending.ipynb) · [View Python script](https://github.com/elma16/beamax/blob/v0.4.0/examples/rays/2d_ray_bending.py)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_ray_bending.ipynb)
+Use `solve_ODE_base` to trace 60 parallel rays through a sound-speed lens and
+measure how their directions change. Requires `beamax[viz-mpl]`.
+
+```python
+xt, pt, _, _ = gb_solvers.solve_ODE_base(
+    x0, p0, m0, a0, mode, ts, speed_field, 0.0, solver_config
+)
+```
 
 ![Sixty rays bending through a smooth sound-speed lens](../assets/examples/2d_ray_bending.png)
 
-```python
---8<-- "examples/rays/2d_ray_bending.py"
-```
-
 ## 2D rays autodiff
 
-Choose a focal point and optimize a neural sound-speed field by differentiating
-through the ray ODE. Compare the ray endpoints before and after optimization,
-then inspect the change in `c(x)` that produced the focusing. Requires
+[Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_rays_autodiff.ipynb) · [View Python script](https://github.com/elma16/beamax/blob/v0.4.0/examples/rays/2d_rays_autodiff.py)
+
+Differentiate through the ray solver with `jax.value_and_grad` to optimise
+a neural sound-speed field for a chosen focal point. Requires
 `beamax[viz-mpl,autodiff]`.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_rays_autodiff.ipynb)
-
 ![Rays through the initial and the optimised sound-speed fields, converging on the focus](../assets/examples/2d_rays_autodiff.png)
-
-```python
---8<-- "examples/rays/2d_rays_autodiff.py"
-```

@@ -1,26 +1,18 @@
 # Examples
 
-Each example is a script split into cells. Open it as a notebook in Colab, or
-run the cells one at a time in an editor that understands `# %%` markers. Change
-the phantom, the detectors or the number of beams and rerun from that cell.
+Run the examples locally or open the notebooks in Colab.
 
 | Example | What you will see | Notebook |
 | --- | --- | --- |
-| [Quickstart](quickstart.md) | A low- and a high-frequency wave packet imaged with a ring of 256 detectors, comparing the sensor data, time reversals and adjoints of k-Wave and MSGB. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb) |
-| [Limited view](reconstruction.md) | A square reconstructed from a planar sensor on one face or a semicircle, with k-Wave, MSGB and the Hybrid solver side by side. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb) |
+| [Quickstart](quickstart.md) | Simulate ring measurements and reconstruct the initial pressure. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/quickstart/2d_ring_quickstart.ipynb) |
+| [Limited view](reconstruction.md) | See which edges a planar array and a semicircle recover. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/reconstruction/2d_limited_view.ipynb) |
+| [Ray bending](rays.md#2d-ray-bending) | Follow rays through a sound-speed lens. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_ray_bending.ipynb) |
+| [Ray autodiff](rays.md#2d-rays-autodiff) | Optimise sound speed to focus a set of rays. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/rays/2d_rays_autodiff.ipynb) |
+| [Gaussian beam absorption](single-gaussian-beam.md) | Compare a damped beam with k-Wave. | [Open in Colab](https://colab.research.google.com/github/elma16/beamax/blob/v0.4.0/examples/single-gaussian-beam/single_gaussian_beam_absorption.ipynb) |
 
-The examples use double precision. MSGB runs on the selected JAX device and
-the Python k-Wave backend runs on the CPU. Each example displays its plot in a
-notebook and saves a PNG under `plots/`.
-
-To run the scripts locally, install the example dependencies from the checkout.
+To run the Quickstart script from a local checkout, install the example extras.
 
 ```sh
 python -m pip install -e ".[kwave,viz-mpl]"
 python examples/quickstart/2d_ring_quickstart.py
 ```
-
-For other detector shapes, the [detector surface guide](../api/surfaces.md)
-explains how to order measured traces and reconstruct a region of interest.
-To run your own low-frequency solver in the Hybrid solver, see the
-[Hybrid solver API](../api/solvers/hybrid_solver.md).
