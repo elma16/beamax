@@ -506,6 +506,9 @@ def test_downsample_domain_preserves_and_resamples_medium_fields():
     assert coarse.N == (2, 2)
     assert coarse.dx == pytest.approx((0.2, 0.4))
     assert jnp.allclose(coarse.sound_speed_array, c[::2, ::2])
+    assert coarse.alpha_coeff_array is not None
+    assert coarse.density_array is not None
+    assert coarse.alpha_power_array is not None
     assert jnp.allclose(coarse.alpha_coeff_array, alpha[::2, ::2])
     assert jnp.allclose(coarse.density_array, 1000.0)
     assert jnp.allclose(coarse.alpha_power_array, 1.5)

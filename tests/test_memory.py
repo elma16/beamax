@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any, TypedDict
 
 import jax
 import numpy as np
@@ -11,13 +12,22 @@ import pytest
 import beamax.utils.memory as memory_module
 from beamax.utils.memory import device_capabilities, estimate_msgb_memory
 
-_REFERENCE_KWARGS = dict(
-    grid_shape=(64, 64, 64),
-    data_shape=(256, 64, 64),
-    top_n=1024,
-    batch_size=64,
-    use_device_budget=False,
-)
+
+class _ReferenceKwargs(TypedDict):
+    grid_shape: tuple[int, ...]
+    data_shape: tuple[int, ...]
+    top_n: int
+    batch_size: int
+    use_device_budget: bool
+
+
+_REFERENCE_KWARGS: _ReferenceKwargs = {
+    "grid_shape": (64, 64, 64),
+    "data_shape": (256, 64, 64),
+    "top_n": 1024,
+    "batch_size": 64,
+    "use_device_budget": False,
+}
 
 
 def test_device_capabilities_reports_and_renders_current_backend():
@@ -54,11 +64,11 @@ def test_selection_grid_and_batch_size_scale_the_estimate():
     )
     larger_grid = estimate_msgb_memory(
         "time_reversal",
-        **{**_REFERENCE_KWARGS, "grid_shape": (128, 128, 128)},
+        **(_REFERENCE_KWARGS | {"grid_shape": (128, 128, 128)}),
     )
     larger_batch = estimate_msgb_memory(
         "time_reversal",
-        **{**_REFERENCE_KWARGS, "batch_size": 128},
+        **(_REFERENCE_KWARGS | {"batch_size": 128}),
     )
 
     assert default.planning_bytes == 2 * default.lower_bound_bytes
@@ -104,7 +114,7 @@ def test_estimate_scales_with_real_dtype_and_defaults_to_jax_x64_mode():
 
 
 def test_fused_pallas_memory_plan_requires_float32():
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         grid_shape=(64, 64, 64),
         top_n=1024,
         batch_size=64,
@@ -187,7 +197,7 @@ def test_validation_errors():
         )
     with pytest.raises(ValueError, match="Unknown operation"):
         estimate_msgb_memory(
-            "reconstruct",  # type: ignore[arg-type]
+            "reconstruct",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             grid_shape=(64, 64),
             top_n=8,
             batch_size=4,
@@ -201,7 +211,7 @@ def test_validation_errors():
             batch_size=4,
             num_times=4,
             num_detectors=4,
-            selection="unknown",  # type: ignore[arg-type]
+            selection="unknown",  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             use_device_budget=False,
         )
 
@@ -230,7 +240,7 @@ def test_validation_errors():
     ],
 )
 def test_numeric_shape_and_budget_validation(override, match):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         grid_shape=(64, 64),
         data_shape=(16, 8),
         top_n=8,

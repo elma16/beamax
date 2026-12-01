@@ -5,6 +5,8 @@ Example smoke: false
 """
 
 # %% Import JAX, the beam solver and the optimiser
+from typing import cast
+
 import jax
 import jax.numpy as jnp
 import matplotlib.pyplot as plt
@@ -20,7 +22,7 @@ jax.config.update("jax_enable_x64", True)
 
 XMIN, XMAX = -10.0, 10.0
 YMIN, YMAX = -10.0, 10.0
-EXTENT = [XMIN, XMAX, YMIN, YMAX]
+EXTENT = (XMIN, XMAX, YMIN, YMAX)
 
 
 # %% Parameterise the sound speed with a neural network
@@ -287,7 +289,8 @@ def main() -> None:
             best_xt = aux["xt"]
 
         updates, opt_state = optimizer.update(grads, opt_state, params)
-        params = optax.apply_updates(params, updates)
+        # apply_updates preserves the dict structure of the parameters.
+        params = cast(dict[str, jnp.ndarray], optax.apply_updates(params, updates))
 
         if step % 50 == 0:
             print(

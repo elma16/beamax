@@ -30,6 +30,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: ty
+        name: ty check
+        entry: .venv/bin/ty check
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
       - id: pytest-fast
         name: pytest (fast subset)
         entry: >-

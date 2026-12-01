@@ -104,11 +104,21 @@ def test_frame_cutoff_error(num_levels, N, num_boxes_outer_level, box_aspect_rat
     def compute_error(idx):
         idx = jnp.array([idx])
         phi_r = transforms.compute_frames(
-            dyadic_decomp, idx, k, KXY, redundancy, "rectangular"
+            dyadic_decomp,
+            idx,  # ty: ignore[invalid-argument-type]
+            k,
+            KXY,
+            redundancy,
+            "rectangular",
         )
         phi_r_x = utils.unitary_ifft(phi_r)
         phi_n = transforms.compute_frames(
-            dyadic_decomp, idx, k, KXY, redundancy, "none"
+            dyadic_decomp,
+            idx,  # ty: ignore[invalid-argument-type]
+            k,
+            KXY,
+            redundancy,
+            "none",
         )
         phi_n_x = utils.unitary_ifft(phi_n)
         error = jnp.linalg.norm(phi_r_x - phi_n_x)
@@ -222,7 +232,12 @@ def test_frames_conjugate_pairs(num_levels, N, num_boxes_outer_level, box_aspect
             dyadic_decomp, idx, k, KXY, redundancy, windowing
         )
         phi_hat_minus_x = transforms.compute_frames(
-            dyadic_decomp, idx_conj, k, KXY, redundancy, windowing
+            dyadic_decomp,
+            idx_conj,  # ty: ignore[invalid-argument-type]
+            k,
+            KXY,
+            redundancy,
+            windowing,
         )
         shape = phi_hat_x.shape
         indices = jnp.indices(shape)
@@ -287,7 +302,12 @@ def test_none_windowing_frame_eq_GB(
         grid_shape = jnp.array(dyadic_decomp.N)
 
         phi_kx = transforms.compute_frames(
-            dyadic_decomp, boxidx, k, KXY, redundancy, windowing
+            dyadic_decomp,
+            boxidx,  # ty: ignore[invalid-argument-type]
+            k,
+            KXY,
+            redundancy,
+            windowing,
         )
         phi_x = utils.unitary_ifft(phi_kx)
 

@@ -53,7 +53,6 @@ dev = [
   "pytest-cov",
   "ruff",
   "pre-commit",
-  "pyright",
   "mkdocs",
   "mkdocs-material",
   "mkdocstrings-python",
@@ -97,6 +96,17 @@ ignore = ["E501", "F722"]
 "beamax/gb/core.py" = ["F821"]
 "beamax/transforms.py" = ["F821"]
 
+[tool.ty.environment]
+# Check against the project's locked environment, even when another
+# virtualenv is active in the shell.
+python = ".venv"
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["beamax", "tests", "tools", "examples"]
+# Example notebooks are generated from the example scripts, which are checked.
+exclude = ["examples/**/*.ipynb"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 
@@ -107,3 +117,8 @@ branch = true
 [tool.coverage.report]
 fail_under = 90
 precision = 2
+
+[dependency-groups]
+dev = [
+    "ty>=1.0.0",
+]

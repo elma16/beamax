@@ -64,7 +64,7 @@ def test_asymmetric_ring_acquisition(dtype, rtol, atol):
         # In mask order the receivers are left, bottom, top, right.
         mask = np.zeros(domain.N, dtype=bool)
         mask[[4, 8, 8, 12], [7, 3, 11, 7]] = True
-        sensors = Sensor(domain, binary_mask=mask)
+        sensors = Sensor(domain, binary_mask=jnp.asarray(mask))
         chart_order = ring.mask_to_chart(domain)
         np.testing.assert_array_equal(chart_order, [3, 2, 0, 1])
 

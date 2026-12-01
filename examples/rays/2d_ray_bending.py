@@ -77,7 +77,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(6.5, 5.2))
     im = ax.imshow(
         np.asarray(c_values.T),
-        extent=[0.0, 1.0, 0.0, 1.0],
+        extent=(0.0, 1.0, 0.0, 1.0),
         origin="lower",
         cmap="viridis",
         aspect="equal",

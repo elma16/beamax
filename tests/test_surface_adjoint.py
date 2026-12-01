@@ -92,6 +92,7 @@ def test_surface_area_on_a_plane_matches_the_planar_msgb_adjoint(heterogeneous):
         batch_size=8,
         solver_config=ode_config,
     )
+    assert not isinstance(expected, tuple)
     assert np.linalg.norm(expected) > 0
     np.testing.assert_allclose(image, expected, atol=2e-6, rtol=2e-5)
 

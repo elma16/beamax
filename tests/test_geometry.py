@@ -86,6 +86,9 @@ def test_domain_material_arrays_include_absorption():
     )
 
     assert domain.sound_speed_array.shape == domain.N
+    assert domain.density_array is not None
+    assert domain.alpha_coeff_array is not None
+    assert domain.alpha_power_array is not None
     assert jnp.allclose(domain.density_array, 1.1)
     assert jnp.allclose(domain.alpha_coeff_array, 0.01)
     assert jnp.allclose(domain.alpha_power_array, 1.5)

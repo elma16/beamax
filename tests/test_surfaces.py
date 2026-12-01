@@ -1,3 +1,5 @@
+from typing import Any
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -308,6 +310,7 @@ def test_unpaired_frame_surface_image_matches_full_complex_planar_reference(n, w
         data, domain, wpt, surface, domain, wpt.total_coeffs, batch_size=8
     )
     assert diag["coefficients"].shape == (wpt.total_coeffs,)
+    assert not isinstance(reference, tuple)
     np.testing.assert_allclose(actual, reference.real, rtol=2e-5, atol=2e-5)
 
 
@@ -347,7 +350,7 @@ def test_ring_adjoint_pairing_uses_the_expected_measure():
     dd = Domain((32, 32), (5e-8, *surf.spacing), (False, True))
     wpt = MSWPT(DyadicDecomposition(1, dd.N, (4,), (1, 1)), 2, "rectangular_mirror")
     data = np.random.default_rng(10).normal(size=dd.N)
-    kw = dict(batch_size=16)
+    kw: dict[str, Any] = dict(batch_size=16)
     points = dom.grid[11:14, 18:22]
     kw.update(centre=centre, radius=radius, eval_points=points)
     by_sum, _ = ring_adjoint(data, dd, wpt, dom, 64, pairing="element_sum", **kw)

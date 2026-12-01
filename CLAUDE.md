@@ -24,7 +24,7 @@ pytest tests/solvers/test_fwd_solver.py::test_hybrid_downsample  # single test
 pytest -k "test_name"                    # by name
 ruff check beamax tests tools examples
 ruff format --check beamax tests tools examples
-pyright                                  # basic mode, beamax/ only
+ty check                                 # beamax, tests, tools, examples
 mkdocs serve                             # docs; CI runs `mkdocs build --strict`
 ```
 

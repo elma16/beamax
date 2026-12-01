@@ -1,4 +1,4 @@
-from typing import Callable, Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union, cast
 
 import equinox as eqx
 import jax.numpy as jnp
@@ -182,7 +182,7 @@ class Domain(eqx.Module):
             that broadcasts the constant `c` over the leading shape of `x`.
         """
         if callable(self.c):
-            return self.c
+            return cast(FieldFn, self.c)
         val = jnp.asarray(self.c, dtype=jnp.result_type(self.c, 1.0))
 
         if val.ndim > 0:

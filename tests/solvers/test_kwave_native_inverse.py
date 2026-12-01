@@ -54,7 +54,7 @@ def test_inverse_native_file_contract(tmp_path, monkeypatch, operation, shape):
         beta = np.array([[4, 7, 5, 4], [8, 13, 11, 14], [9, 11, 3, 7]])
         expected_rows = rho[mask, None] * beta / (2 * ndim)
         expected_mode = 1  # Additive, without the cosine source correction.
-    native_order = np.argsort(np.ravel_multi_index(points.T, shape, order="F"))
+    native_order = np.argsort(np.ravel_multi_index(tuple(points.T), shape, order="F"))
     padded_mask = np.pad(mask, [(p, p) for p in pml_size])
     calls = []
 
@@ -105,7 +105,7 @@ def test_native_time_reversal_returns_pressure_in_sensor_mask_order(
     sensor_mask = np.zeros_like(source_mask)
     points = np.array([(1, 3), (2, 5), (4, 1), (5, 0)])[:ns]
     sensor_mask[tuple(points.T)] = True
-    order = np.argsort(np.ravel_multi_index(points.T, shape, order="F"))
+    order = np.argsort(np.ravel_multi_index(tuple(points.T), shape, order="F"))
     codes = 100 * points[:, 0] + points[:, 1]
     traces = codes[:, None] + 1000 * np.arange(ts.size)
     binary = tmp_path / "solver"

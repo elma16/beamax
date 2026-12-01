@@ -220,7 +220,10 @@ def test_make_c_function_from_grid_options_validate():
         make_c_function_from_grid(vals, boundary=("wrap",))
 
     with pytest.raises(ValueError, match="Boundary entries must be strings"):
-        make_c_function_from_grid(vals, boundary=("wrap", 1))
+        make_c_function_from_grid(
+            vals,
+            boundary=("wrap", 1),  # ty: ignore[invalid-argument-type]
+        )
 
     with pytest.raises(ValueError, match="smooth_sigma"):
         make_c_function_from_grid(vals, smooth_sigma=(1.0, 2.0, 3.0))

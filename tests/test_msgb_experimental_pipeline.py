@@ -62,11 +62,17 @@ def test_experimental_config_validation():
     with pytest.raises(ValueError, match="boxes_per_chunk"):
         MSGBExperimentalConfig(boxes_per_chunk=0)
     with pytest.raises(ValueError, match="coefficient_selection"):
-        MSGBExperimentalConfig(coefficient_selection="inherit")
+        MSGBExperimentalConfig(
+            coefficient_selection="inherit",  # ty: ignore[invalid-argument-type]
+        )
     with pytest.raises(ValueError, match="forward_kernel"):
-        MSGBExperimentalConfig(forward_kernel="inherit")
+        MSGBExperimentalConfig(
+            forward_kernel="inherit",  # ty: ignore[invalid-argument-type]
+        )
     with pytest.raises(ValueError, match="inverse_evaluator"):
-        MSGBExperimentalConfig(inverse_evaluator="inherit")
+        MSGBExperimentalConfig(
+            inverse_evaluator="inherit",  # ty: ignore[invalid-argument-type]
+        )
 
 
 def test_all_auto_config_is_equivalent_to_none_and_allows_sharding_object():

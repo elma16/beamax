@@ -159,7 +159,7 @@ def test_forward_parameters_match_anisotropic_frame_phase(redundancy):
         a0=a0s,
         omega0=omegas,
         mode=modes,
-        c=domain.c,
+        c=domain.c_fn,
         lam=0.0,
         ts=jnp.asarray([0.0]),
         sensors=domain.grid,

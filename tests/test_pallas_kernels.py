@@ -758,7 +758,7 @@ def test_low_level_pallas_config_must_have_the_static_config_type():
     with pytest.raises(TypeError, match="PallasConfig"):
         sum_gaussian_beam_real_pallas(
             *args,
-            config={"sensor_block_size": 4},  # pyright: ignore[reportArgumentType]
+            config={"sensor_block_size": 4},  # ty: ignore[invalid-argument-type]
             interpret=True,
         )
 

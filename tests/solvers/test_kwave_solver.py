@@ -2,6 +2,7 @@ import jax.numpy as jnp
 import jax
 import pytest
 from pathlib import Path
+from typing import Any
 import numpy as np
 import os
 import tempfile
@@ -25,7 +26,7 @@ except ModuleNotFoundError as exc:  # pragma: no cover - optional dependency.
 
 jax.config.update("jax_enable_x64", True)
 
-_SOLVER_KWARGS = dict(
+_SOLVER_KWARGS: dict[str, Any] = dict(
     smooth_p0=False,
     backend="cpp",
     device="cpu",
@@ -208,7 +209,8 @@ def test_kwave_adjoint_dot_product():
     sensors_all = jnp.ones(N)
 
     # Exercise the Python forward and adjoint as one operator pair.
-    solver = KWaveSolver(**{**_SOLVER_KWARGS, "backend": "python"})
+    python_kwargs: dict[str, Any] = {**_SOLVER_KWARGS, "backend": "python"}
+    solver = KWaveSolver(**python_kwargs)
 
     x = np.array(jax.random.normal(jax.random.PRNGKey(0), N, dtype=jnp.float32))
     Ax_nt_ns = np.array(solver.forward(p0=x, domain=domain, sensors=sensor_mask, ts=ts))
@@ -732,14 +734,15 @@ def test_cpp_backend_has_power_law_absorption_sensitivity():
             alpha_power=1.5,
         )
 
-    solver_kwargs = {
+    solver_kwargs: dict[str, Any] = {
         **_SOLVER_KWARGS,
         "pml_size": 4,
         "pml_inside": True,
         "num_threads": 1,
     }
     cpp_solver = KWaveSolver(**solver_kwargs)
-    py_solver = KWaveSolver(**{**solver_kwargs, "backend": "python"})
+    python_kwargs: dict[str, Any] = {**solver_kwargs, "backend": "python"}
+    py_solver = KWaveSolver(**python_kwargs)
 
     try:
         cpp_lossless = np.asarray(

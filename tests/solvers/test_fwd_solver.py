@@ -7,6 +7,7 @@ import pytest
 import sys
 import warnings
 from pathlib import Path
+from typing import Any
 
 from beamax import geometry, utils, transforms
 from beamax.decomposition import DyadicDecomposition
@@ -149,7 +150,7 @@ def create_test_signal(dyadic_decomp, wpt, box_indices=(34, 6), k_values=None):
     ],
 )
 def test_msgb_solver_validates_configuration(override, message):
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         thr=10,
         thr_strat="top_n",
         batch_size=8,
@@ -309,6 +310,8 @@ class TestHybridSolverBasics:
     @pytest.fixture
     def kwave_solver(self):
         """k-Wave solver for testing."""
+        assert KWaveSolver is not None and SimulationOptions is not None
+        assert SimulationExecutionOptions is not None
         sim_opts = SimulationOptions(
             data_cast="double",
             smooth_p0=False,
@@ -475,7 +478,7 @@ def test_hybrid_downsample():
     input_type = "spatial"
     redundancy = 2
 
-    cfl = (jnp.sqrt(2) / 4).round(3)
+    cfl = float((jnp.sqrt(2) / 4).round(3))
     domain = geometry.Domain(N=N, dx=dx, c=c, cfl=cfl, periodic=periodic)
 
     ts = domain.generate_time_domain()
@@ -515,6 +518,8 @@ def test_hybrid_downsample():
         sum_method="scan_real",
     )
 
+    assert KWaveSolver is not None and SimulationOptions is not None
+    assert SimulationExecutionOptions is not None
     simulation_options = SimulationOptions(
         data_cast="double",
         smooth_p0=False,

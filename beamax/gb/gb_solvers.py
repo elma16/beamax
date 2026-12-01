@@ -7,7 +7,7 @@ import diffrax
 from functools import partial
 from einops import rearrange
 from dataclasses import dataclass
-from typing import Tuple, Callable, Protocol, Optional
+from typing import Any, Tuple, Callable, Protocol, Optional
 
 
 __all__ = [
@@ -785,6 +785,7 @@ class SolverConfig:
             # Pyright cannot see JAX's dynamically attached x64 flag.
             use_x64 = bool(getattr(jax.config, "x64_enabled", False))
 
+        defaults: dict[str, Any]
         if use_x64:
             defaults = {
                 "rtol": 1e-7,

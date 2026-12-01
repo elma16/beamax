@@ -198,7 +198,7 @@ def test_inv_transform_linear(setup_transform):
     wpt, N, _ = setup_transform
     c1_key, c2_key, scalar_key = jax.random.split(jax.random.PRNGKey(0), 3)
 
-    total_coeffs = jnp.prod(redundancy * jnp.array(N))
+    total_coeffs = int(jnp.prod(redundancy * jnp.array(N)))
 
     input_type = "spatial"
     c1 = jax.random.normal(c1_key, (total_coeffs,))

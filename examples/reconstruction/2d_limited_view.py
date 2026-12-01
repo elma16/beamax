@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
+from matplotlib import rc_context
 import numpy as np
 from matplotlib.colors import Normalize
 from matplotlib.ticker import ScalarFormatter
@@ -225,7 +226,7 @@ def main():
             bar.formatter = formatter
             bar.update_ticks()
 
-    @plt.rc_context(STYLE)
+    @rc_context(STYLE)
     def plot_sensor_data(sensor_data, ts, aperture):
         """Show the k-Wave sensor data, each solver's difference from it, and one trace."""
         reference = sensor_data["k-Wave"]
@@ -284,7 +285,7 @@ def main():
         ax.grid(True, alpha=0.4)
         return fig
 
-    @plt.rc_context(STYLE)
+    @rc_context(STYLE)
     def plot_reconstructions(p0, reversals, adjoints, positions, grid_size):
         """Show p0, time reversals and scaled adjoints on one colour scale."""
         names = list(reversals)
@@ -348,7 +349,7 @@ def main():
                     top = ax
         fig.canvas.draw()
         box = top.get_position()
-        fig.colorbar(image, cax=fig.add_axes([0.92, box.y0, 0.014, box.height]))
+        fig.colorbar(image, cax=fig.add_axes((0.92, box.y0, 0.014, box.height)))
 
         ax_tr = fig.add_subplot(grid[2, :])
         ax_adj = fig.add_subplot(grid[3, :], sharex=ax_tr, sharey=ax_tr)

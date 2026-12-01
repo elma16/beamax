@@ -25,6 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 from textwrap import dedent
+from typing import Any
 
 from example_metadata import (
     EXAMPLE_REVISION,
@@ -166,21 +167,22 @@ def build_notebook(py_path: Path) -> dict | None:
             cell.update(execution_count=None, outputs=[])
         cells.append(cell)
 
+    metadata: dict[str, Any] = {
+        "kernelspec": {
+            "display_name": "Python 3",
+            "language": "python",
+            "name": "python3",
+        },
+        "language_info": {"name": "python"},
+    }
+    if len(cells) > 3:
+        metadata["beamax_generated"] = True
     nb = {
         "cells": cells,
-        "metadata": {
-            "kernelspec": {
-                "display_name": "Python 3",
-                "language": "python",
-                "name": "python3",
-            },
-            "language_info": {"name": "python"},
-        },
+        "metadata": metadata,
         "nbformat": 4,
         "nbformat_minor": 5,
     }
-    if len(cells) > 3:
-        nb["metadata"]["beamax_generated"] = True
     return nb
 
 

@@ -18,49 +18,46 @@ jobs:
             python-version: "3.13"
           - os: macos-latest
             python-version: "3.12"
+    env:
+      # Every uv command uses the matrix Python instead of .python-version.
+      UV_PYTHON: ${{ matrix.python-version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-
       - name: Set up uv
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,kwave,viz-mpl,autodiff]"
+        run: uv sync --locked --extra dev --extra kwave --extra viz-mpl --extra autodiff
 
       - name: Lint with ruff
         run: |
-          ruff check beamax tests tools examples
-          ruff format --check beamax tests tools examples
+          uv run ruff check beamax tests tools examples
+          uv run ruff format --check beamax tests tools examples
 
-      - name: Type-check with pyright
+      - name: Type-check with ty
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        run: pyright
+        run: uv run ty check
 
       - name: Check generated example gallery
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: |
-          python tools/finalize_examples.py --check
-          python tools/gen_examples_readme.py --check
+          uv run python tools/finalize_examples.py --check
+          uv run python tools/gen_examples_readme.py --check
 
       - name: Check lockfile and distributions
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: |
           uv lock --check
           uv build
-          python -m venv --system-site-packages /tmp/beamax-wheel-smoke
-          /tmp/beamax-wheel-smoke/bin/pip install --no-deps dist/*.whl
+          # Install the wheel and its declared dependencies into a throwaway
+          # environment, outside the checkout so the source tree is not imported.
           cd /tmp
-          /tmp/beamax-wheel-smoke/bin/python -c "import beamax; assert beamax.__version__ == '0.4.0'"
+          uv run --isolated --no-project --with "$GITHUB_WORKSPACE"/dist/*.whl \
+            python -c "import beamax; assert beamax.__version__ == '0.4.0'"
 
       # tests/conftest.py stores compiled XLA programs in .jax_cache. Restore the
       # newest cache for this runner and Python version, and save a new one
@@ -74,19 +71,19 @@ jobs:
             jax-cache-${{ runner.os }}-py${{ matrix.python-version }}-
 
       - name: Test with pytest
-        run: pytest -n auto --cov=beamax --cov-report=term-missing --cov-report=xml --cov-fail-under=90 -q
+        run: uv run pytest -n auto --cov=beamax --cov-report=term-missing --cov-report=xml --cov-fail-under=90 -q
 
       - name: Test two-device sharding contract
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         env:
           XLA_FLAGS: --xla_force_host_platform_device_count=2
-        run: pytest -q tests/solvers/test_sharding_contract.py
+        run: uv run pytest -q tests/solvers/test_sharding_contract.py
 
       - name: Test float32 numerical path
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         env:
           JAX_ENABLE_X64: "0"
-        run: python tools/smoke_float32.py
+        run: uv run python tools/smoke_float32.py
 
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
@@ -98,4 +95,4 @@ jobs:
           fail_ci_if_error: false
 
       - name: Run example smoke tests
-        run: python tools/run_examples.py --directory examples --include-optional --fail-fast --silent-figures
+        run: uv run python tools/run_examples.py --directory examples --include-optional --fail-fast --silent-figures

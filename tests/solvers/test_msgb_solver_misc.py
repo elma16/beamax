@@ -106,22 +106,18 @@ def test_explicit_stage_compatibility_policy(sharding_strategy):
         MSGBExperimentalConfig(inverse_evaluator="terminal_pallas"),
     )
 
+    hard_kwargs: dict[str, Any] = {**kwargs, "thr": 0.1, "thr_strat": "hard"}
     with pytest.raises(ValueError, match="requires thr_strat='top_n'"):
-        MSGBSolver(
-            **{**kwargs, "thr": 0.1, "thr_strat": "hard"},
-            experimental_config=stages[0],
-        )
+        MSGBSolver(**hard_kwargs, experimental_config=stages[0])
 
     for config in stages:
         with pytest.raises(ValueError, match="cannot be combined with sharding"):
             MSGBSolver(**kwargs, experimental_config=config, sharding=sharding_strategy)
 
+    complex_kwargs: dict[str, Any] = {**kwargs, "sum_method": "all_complex"}
     for config in stages[1:]:
         with pytest.raises(ValueError, match="require a real sum_method"):
-            MSGBSolver(
-                **{**kwargs, "sum_method": "all_complex"},
-                experimental_config=config,
-            )
+            MSGBSolver(**complex_kwargs, experimental_config=config)
 
     fused = MSGBExperimentalConfig(forward_kernel="hom_diag_3d_pallas")
     with pytest.raises(ValueError, match="requires ode_solver=solve_hom_diag"):
@@ -348,7 +344,11 @@ class TestDiagnosticParamVariants:
 
         with jax.disable_jit():
             actual, _ = solver.forward_with_params(
-                p0, domain, positions, ts, wpt=fake_wpt
+                p0,
+                domain,
+                positions,
+                ts,
+                wpt=fake_wpt,  # ty: ignore[invalid-argument-type]
             )
 
         assert jnp.array_equal(actual, expected)
@@ -622,9 +622,9 @@ def test_prepare_adjoint_uses_half_frame_for_real_renderer(
     )
     params = solver._prepare_adj_params(
         source=jnp.ones(4),
-        data_domain=object(),
-        data_wpt=FakeWPT(),
-        sources=object(),
+        data_domain=object(),  # ty: ignore[invalid-argument-type]
+        data_wpt=FakeWPT(),  # ty: ignore[invalid-argument-type]
+        sources=object(),  # ty: ignore[invalid-argument-type]
     )
 
     # The real renderer sees only the first conjugate half, whereas a complex
@@ -693,8 +693,8 @@ def test_prepare_time_reversal_uses_half_frame_for_real_renderer(
     )
     params = solver._prepare_tr_params(
         data=data,
-        data_domain=object(),
-        data_wpt=FakeWPT(),
+        data_domain=object(),  # ty: ignore[invalid-argument-type]
+        data_wpt=FakeWPT(),  # ty: ignore[invalid-argument-type]
         sources=object(),
     )
 

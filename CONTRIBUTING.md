@@ -24,6 +24,7 @@ dependencies with `uv add` so `uv.lock` stays in sync (CI runs
 uv run pytest -n auto          # full suite on every CPU core
 uv run pytest tests/test_gb.py # single file
 uv run pytest -k "test_name"   # single test by name
+uv run ty check                # type-check beamax, tests, tools, examples
 ```
 
 Most of the test time is spent compiling small XLA programs. `tests/conftest.py`

@@ -13,6 +13,7 @@ import jax.numpy as jnp
 import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib import rc_context
 from matplotlib.colors import Normalize
 from matplotlib.ticker import ScalarFormatter
 from mpl_toolkits.axes_grid1 import make_axes_locatable
@@ -211,7 +212,7 @@ def main():
             bar.formatter = formatter
             bar.update_ticks()
 
-    @plt.rc_context(STYLE)
+    @rc_context(STYLE)
     def plot_sensor_data(sensor_data, ts, aperture):
         """Show the k-Wave sensor data, each solver's difference from it, and one trace."""
         reference = sensor_data["k-Wave"]
@@ -270,7 +271,7 @@ def main():
         ax.grid(True, alpha=0.4)
         return fig
 
-    @plt.rc_context(STYLE)
+    @rc_context(STYLE)
     def plot_reconstructions(p0, reversals, adjoints, positions, grid_size):
         """Show p0, each time reversal and each adjoint on one colour scale."""
         names = list(reversals)
@@ -339,7 +340,7 @@ def main():
                     top = ax
         fig.canvas.draw()
         box = top.get_position()
-        fig.colorbar(image, cax=fig.add_axes([0.92, box.y0, 0.014, box.height]))
+        fig.colorbar(image, cax=fig.add_axes((0.92, box.y0, 0.014, box.height)))
 
         ax_tr = fig.add_subplot(grid[2, :])
         ax_adj = fig.add_subplot(grid[3, :], sharex=ax_tr, sharey=ax_tr)
@@ -435,7 +436,7 @@ def main():
         ax_p0.set_title(r"$p_0$")
         return speed, source
 
-    @plt.rc_context(SETUP_STYLE)
+    @rc_context(SETUP_STYLE)
     def plot_forward_setup(p0, domain, ring, image_wpt, budget):
         """Show p0, its coefficient mosaic and the error of keeping `budget` packets."""
         coeffs = image_wpt.forward(jnp.asarray(p0), input_type="spatial")
@@ -480,7 +481,7 @@ def main():
                 bar.update_ticks()
         return fig
 
-    @plt.rc_context(SETUP_STYLE)
+    @rc_context(SETUP_STYLE)
     def plot_inverse_setup(p0, domain, ring, ts, sensor_data, data_wpt, arc_length):
         """Show the (time, angle) sensor data and its coefficient mosaic with the light cone."""
         coeffs = data_wpt.forward(jnp.asarray(sensor_data), input_type="spatial")
@@ -500,8 +501,8 @@ def main():
         row_coeffs = row_data - 0.055 - wide_height
 
         def panel_axes(x, y, panel_width, panel_height):
-            ax = fig.add_axes([x, y, panel_width, panel_height], xticks=[], yticks=[])
-            bar = fig.add_axes([x + panel_width + bar_gap, y, bar_width, panel_height])
+            ax = fig.add_axes((x, y, panel_width, panel_height), xticks=[], yticks=[])
+            bar = fig.add_axes((x + panel_width + bar_gap, y, bar_width, panel_height))
             return ax, bar
 
         ax_c, bar_c = panel_axes(left, row_top, square_width, square_height)

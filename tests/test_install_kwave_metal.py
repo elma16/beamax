@@ -85,10 +85,10 @@ def _install_in_process(archive, binary, digest, ready):
         time.sleep(0.15)
         return archive.open("rb")
 
-    installer.metal_supported = lambda: True
-    installer.metal_binary_path = lambda: binary
+    installer.metal_supported = lambda: True  # ty: ignore[invalid-assignment]
+    installer.metal_binary_path = lambda: binary  # ty: ignore[invalid-assignment]
     installer.SHA256 = digest
-    installer.urlopen = download
+    installer.urlopen = download  # ty: ignore[invalid-assignment]
     ready.wait(timeout=30)
     assert installer.install() == binary
 

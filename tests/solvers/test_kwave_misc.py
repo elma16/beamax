@@ -201,8 +201,8 @@ def test_run_simulation_evaluates_callable_absorption_fields(monkeypatch):
     solver._run_simulation(
         domain,
         jnp.linspace(0.0, 0.1, 3),
-        source=object(),
-        sensor=object(),
+        source=object(),  # ty: ignore[invalid-argument-type]
+        sensor=object(),  # ty: ignore[invalid-argument-type]
     )
 
     assert np.asarray(captured["alpha_coeff"]).shape == domain.N
@@ -225,8 +225,8 @@ def test_run_simulation_rejects_spatially_varying_alpha_power(monkeypatch):
         solver._run_simulation(
             domain,
             jnp.linspace(0.0, 0.1, 3),
-            source=object(),
-            sensor=object(),
+            source=object(),  # ty: ignore[invalid-argument-type]
+            sensor=object(),  # ty: ignore[invalid-argument-type]
         )
 
 

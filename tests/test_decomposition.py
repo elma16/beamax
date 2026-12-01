@@ -36,7 +36,7 @@ def test_rect_sqr_decomp_diff():
     )
 
     N_rect = (128, 256)
-    box_aspect_ratio_rect = tuple([N_rect[i] / N_sqr[i] for i in range(len(N_sqr))])
+    box_aspect_ratio_rect = tuple([N_rect[i] // N_sqr[i] for i in range(len(N_sqr))])
     dyadic_decomp_rect = DyadicDecomposition(
         num_levels, N_rect, num_boxes_levels, box_aspect_ratio_rect
     )
@@ -232,7 +232,7 @@ def test_validate_params_error_branches():
     with pytest.raises(ValueError):
         validate_params(0, (16, 16), (2, 4), (1, 1))
     with pytest.raises(ValueError):
-        validate_params(1.0, (16, 16), (2,), (1, 1))
+        validate_params(1.0, (16, 16), (2,), (1, 1))  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError):
         validate_params(1, (15, 16), (2,), (1, 1))
     with pytest.raises(ValueError):

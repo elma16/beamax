@@ -273,17 +273,17 @@ class KWaveSolver:
         ):
             supplied.pop("data_path")
         self._solver_kwargs = {**defaults, **supplied}
-        backend = self._solver_kwargs["backend"]
+        selected_backend = self._solver_kwargs["backend"]
         device = self._solver_kwargs["device"]
-        if backend == "mac":
+        if selected_backend == "mac":
             if "device" in supplied and device not in ("gpu", "metal"):
                 raise ValueError(
                     "backend='mac' uses the Apple GPU. Omit device or use device='metal'."
                 )
             self._solver_kwargs.update(backend="cpp", device="metal")
-        elif backend not in ("cpp", "python"):
+        elif selected_backend not in ("cpp", "python"):
             raise ValueError("backend must be 'cpp', 'python', or 'mac'.")
-        elif device == "metal" and backend != "cpp":
+        elif device == "metal" and selected_backend != "cpp":
             raise ValueError("device='metal' requires backend='cpp'.")
         elif device not in ("cpu", "gpu", "metal"):
             raise ValueError("device must be 'cpu', 'gpu', or 'metal'.")

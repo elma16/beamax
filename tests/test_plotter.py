@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from typing import Any
 
 import numpy as np
 import pytest
@@ -110,7 +111,8 @@ def test_plot_mswpt_coeffs_rectangular_normalized_axes_follow_transpose():
         assert np.allclose(image.get_extent(), (-0.5, 0.5, -0.5, 0.5))
         assert image.get_array().shape == coeffs.T.shape
         positive_cone = ax.lines[0]
-        assert np.allclose(positive_cone.get_ydata(), 1.25 * positive_cone.get_xdata())
+        cone_x = np.asarray(positive_cone.get_xdata())
+        assert np.allclose(positive_cone.get_ydata(), 1.25 * cone_x)
     finally:
         plt.close(fig)
 
@@ -141,7 +143,8 @@ def test_plot_mswpt_coeffs_rectangular_bin_axes_preserve_sample_counts():
         )
         assert np.allclose(image.get_extent(), (-128.0, 128.0, -64.0, 64.0))
         positive_cone = ax.lines[0]
-        assert np.allclose(positive_cone.get_ydata(), 0.625 * positive_cone.get_xdata())
+        cone_x = np.asarray(positive_cone.get_xdata())
+        assert np.allclose(positive_cone.get_ydata(), 0.625 * cone_x)
     finally:
         plt.close(fig)
 
@@ -259,7 +262,7 @@ def test_plot_mswpt_coeffs_3d_rectangular_projection(array_order):
     coeffs_mip[101, 13] = 2.0
 
     if array_order:
-        plot_kwargs = {"display_order": "array"}
+        plot_kwargs: dict[str, Any] = {"display_order": "array"}
         expected_image = coeffs_mip
         expected_extent = (-16.0, 16.0, -32.0, 32.0)
         expected_highlight = (-4.0, -8.0, 8.0, 16.0)
